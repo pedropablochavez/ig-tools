@@ -53,6 +53,10 @@ A small, unofficial browser extension for Chromium-based browsers (Brave, Chrome
   available on the results). The **Whitelist** button is always in the panel. The list and the CSV
   export show what remains, with a "Not shown" count. The whitelist (up to 5,000 accounts) and this choice are
   saved in the extension's own storage on your computer, which instagram.com cannot read.
+- **Story views** (your own stories): shows who watched one of your stories more than once and **at
+  least** how many times, with "×n" labels in the Seen by list. Opening Seen by adds no request; for a
+  story you choose to **Watch**, it re-reads the viewer list every 10–15 minutes while an Instagram
+  tab is open. See [Story views in detail](#story-views-in-detail).
 - **Chat themes** in direct messages: the conversation's theme from the mobile app (background image,
   bubble and text colors, light / dark variant) is shown on the website, which otherwise leaves it out
   for some accounts. Chats without a theme are unchanged. If Instagram ever rejects the
@@ -119,6 +123,14 @@ without affecting the website's original response.
   time, and shares the post-detail lookups' queue and 429 cooldown. Confirmed selected unfollows
   use the website's GraphQL mutation in the same queue; they do not start merely from scanning,
   selecting accounts, opening the confirmation view or adding accounts to the whitelist.
+  When you open "Seen by" on your own story, it reads the site's viewer list answer
+  (`POST /api/v1/media/<story id>/list_reel_media_viewer/`). For a story you chose to **Watch**, it
+  sends that same request (the whole list once, then the top of the list, reading further only
+  while it changes) through the same queue and cooldown, at most 40 times an hour. Like the site, it
+  includes the page's session token, used in memory only and never saved or sent elsewhere.
+- `story-views-core.js` / `story-views.js` compare viewer-list readings, keep the counts and the
+  last reading in `chrome.storage.local`, run the watch schedule in one Instagram tab and show the
+  Story views panel and the "×n" labels in the Seen by list.
 - `content.js` shows the buttons, audio credits, the follows-you label, chat themes, the
   non-followers panel and the viewer, using the data for the profile or post you are looking at.
 - `music-player.js` first uses page audio, then switches to an extension-owned player if the page
@@ -136,6 +148,56 @@ It only works with content the site itself sends to your browser, so it cannot r
 could not already see (your own Followers / Following lists are visible to you in those dialogs), and it does not bypass private accounts or any other access restriction. Profile
 pictures are publicly visible on Instagram, and the official mobile app already lets you view them in a
 larger size.
+
+## Story views in detail
+
+Instagram does not say how many times someone watched your story. It only shows each viewer once, in
+an order: **people who liked the story first**, then everyone else with **whoever watched most
+recently on top**. When someone watches again, they jump back to the top of that second part. IG Tools
+reads the list now and then and compares each reading with the previous one: whoever moved up must
+have watched again.
+
+**Using it**
+
+1. Open one of your stories and tap **Seen by** once. That first reading costs no extra request
+   (IG Tools reads the list the website loads). Close the list afterwards: Instagram's own list can
+   keep requesting empty pages while it stays open.
+2. Click **Story views** (bottom right, on your profile or your story) and press **Watch** on the
+   story. From then on, one Instagram tab re-reads the list every 10–15 minutes, even in the
+   background, until the story expires. **Stop** ends it at any time.
+3. **Details** lists who watched more than once ("At least 3 views"); **Export CSV** saves the data.
+   In the Seen by list, those accounts get a "×3" label.
+
+**When a repeat view is certain.** Example: the last reading was Ana, Ben, Carla (non-likers, most
+recent first) and the next one is Carla, Ana, Ben. Carla was below Ana and Ben and is now above
+them, so she watched again. If the next reading is Ana, Carla, Ben, then Carla watched again (she
+passed Ben) and so did Ana: she is still above Carla, so her view is even more recent. A new viewer
+works the same way: anyone above them watched after them. IG Tools counts every repeat view that
+the two readings prove and nothing they do not prove.
+
+**Why the counts are minimums**
+
+- Several views between two readings look like one, so they count once.
+- Someone already at the top who watches again does not move: it only shows once someone else
+  watches in between.
+- People who liked the story are always listed first, so their repeat views cannot be seen.
+
+**Computer off.** Nothing runs while the computer is off, asleep or Brave is closed (the extension
+lives in the browser). Watching resumes 20–60 seconds after Instagram is open again. That first
+reading still shows who watched again in the meantime, counted as one more view and marked "could
+be more". To keep counting, leave the computer on (sleep off) with an Instagram tab open.
+
+**Requests and limits.** Watching sends the same request the website sends when you open Seen by,
+with the page's session token (in memory only): usually one or two requests per check, the whole
+list once (up to 20 pages), at most 40 an hour, one at a time with the extension's other requests.
+A rate limit (HTTP 429), a block or verification notice, or an unexpected answer from Instagram stops
+watching with no automatic retry. A check that gets no answer at all (offline, computer asleep) is
+skipped until the next usual time; three in a row stop watching. Instagram may limit accounts for
+automated activity.
+
+**Data.** Viewer ids, usernames, names, whether they liked the story, the counts and the last reading
+are saved in the extension's own storage on your computer for 7 days (30 stories at most), never
+uploaded. **Clear data** in the panel deletes them.
 
 ## Website and store distribution
 
@@ -162,10 +224,12 @@ This extension collects **no data at all**:
   the site's servers using your browser's existing session. No browsing data is sent to the extension
   author or third-party services. Scan results are kept only in the tab's memory; a CSV is saved only
   when you click Export CSV. The non-followers whitelist and the "show verified" choice are saved in
-  the extension's local storage and never uploaded.
+  the extension's local storage and never uploaded. Story views (your stories' viewer ids /
+  usernames, their repeat-view counts and the last reading) are saved there for 7 days, also never
+  uploaded.
 - Permissions are access to `www.instagram.com` (to show the buttons), `downloads` (to save a file
   when you ask it to), `offscreen` (to play a song in an internal extension document) and `storage`
-  (to remember the non-followers whitelist).
+  (to remember the non-followers whitelist and story view counts).
 
 See [PRIVACY.md](PRIVACY.md).
 

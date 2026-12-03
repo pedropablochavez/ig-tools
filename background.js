@@ -8,6 +8,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   return true; // async response
 });
 
+// Development only: lets the developer's tools reload this unpacked copy from an Instagram tab. It
+// acts only when the git-ignored file dev-reload.token exists in the extension folder (never in git,
+// the ZIP or a store package) and the message carries its exact contents; otherwise nothing happens.
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (msg?.type !== 'dev-reload' || sender.id !== chrome.runtime.id || typeof msg.token !== 'string' || msg.token.length < 32) return;
+  fetch(chrome.runtime.getURL('dev-reload.token'))
+    .then((r) => (r.ok ? r.text() : ''))
+    .then((token) => { if (token.trim().length >= 32 && token.trim() === msg.token) chrome.runtime.reload(); })
+    .catch(() => {});
+});
+
 // Audio fallback runs in a packaged extension document, not inside instagram.com's
 // document. Only our own Instagram content scripts can request it.
 let creatingAudio = null;

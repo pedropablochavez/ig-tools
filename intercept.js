@@ -2,8 +2,9 @@
 // It passively reads the responses the site already downloads on its own while you browse
 // and picks out media / audio data, whether each user follows you, and chat themes. Its own
 // requests are a queued post-detail lookup and, only when you start it on your own profile, the
-// pages of your own Followers / Following lists (non-followers scan), and confirmed, selected
-// unfollows from that scan. It also asks the site's own
+// pages of your own Followers / Following lists (non-followers scan), confirmed, selected
+// unfollows from that scan, and the first page(s) of the viewer list of stories you chose to watch
+// (story views). It also asks the site's own
 // conversation request to include the chat's theme, which the website leaves out for some accounts.
 // Temporary data goes only to content.js, in the same tab.
 (() => {
@@ -438,8 +439,12 @@
 
   // After a 429 or a block (or an error during a list scan) no own request is made until this time.
   let retryAfterUntil = 0;
-  function coolDown(ms) {
-    retryAfterUntil = Math.max(retryAfterUntil, Date.now() + Math.min(900000, Math.max(60000, ms || 0)));
+  // Until this time the pause comes from a 429 or a block (not from an ordinary error).
+  let seriousUntil = 0;
+  function coolDown(ms, serious = ms >= 900000) {
+    const until = Date.now() + Math.min(900000, Math.max(60000, ms || 0));
+    retryAfterUntil = Math.max(retryAfterUntil, until);
+    if (serious) seriousUntil = Math.max(seriousUntil, until);
   }
   const BLOCKED = /checkpoint|feedback_required|action_blocked|challenge|login_required|spam|rate limit|try again later|please wait/i;
   // A block, checkpoint, "try again later" or login page instead of data: the reason, or ''.
@@ -457,7 +462,7 @@
   function noteRateLimit(res) {
     if (res.status !== 429) return;
     const retry = res.headers.get('retry-after');
-    coolDown(/^\d+$/.test(retry || '') ? Number(retry) * 1000 : Date.parse(retry) - Date.now());
+    coolDown(/^\d+$/.test(retry || '') ? Number(retry) * 1000 : Date.parse(retry) - Date.now(), true);
   }
 
   function apiRequestHeaders() {
@@ -673,19 +678,17 @@
     } catch (_) {} // Observing a site request must never change it.
   }
 
-  function unfollowConfig() {
+  // The page's session tokens: loaded modules, the site's own GraphQL requests, or embedded JSON.
+  function siteTokens() {
     let fb = '', lsd = '';
     try {
       fb = window.require?.('DTSGInitialData')?.token || '';
       lsd = window.require?.('LSD')?.token || '';
     } catch (_) {}
-    for (const name of ['usePolarisUnfollowMutation_instagramRelayOperation', 'usePolarisUnfollowMutation_facebookRelayOperation']) {
-      try {
-        const doc = window.require?.(name);
-        if (typeof doc === 'string' && /^\d{5,32}$/.test(doc)) unfollowDocId = doc;
-      } catch (_) {}
+    if ((!fb || !lsd) && mutationTokens?.pk === cookie('ds_user_id')) {
+      fb ||= mutationTokens.fb;
+      lsd ||= mutationTokens.lsd;
     }
-    if ((!fb || !lsd) && mutationTokens?.pk === cookie('ds_user_id')) ({ fb, lsd } = mutationTokens);
     if (!fb || !lsd) {
       let remaining = MAX_RESPONSE_BYTES;
       for (const el of document.querySelectorAll('script[type="application/json"]')) {
@@ -698,8 +701,19 @@
         if (fb && lsd) break;
       }
     }
-    return typeof fb === 'string' && fb.length <= 4096 && typeof lsd === 'string' && lsd.length <= 4096 && fb && lsd
-      ? { fb, lsd, doc: unfollowDocId } : null;
+    const ok = (t) => (typeof t === 'string' && t.length <= 4096 ? t : '');
+    return { fb: ok(fb), lsd: ok(lsd) };
+  }
+
+  function unfollowConfig() {
+    for (const name of ['usePolarisUnfollowMutation_instagramRelayOperation', 'usePolarisUnfollowMutation_facebookRelayOperation']) {
+      try {
+        const doc = window.require?.(name);
+        if (typeof doc === 'string' && /^\d{5,32}$/.test(doc)) unfollowDocId = doc;
+      } catch (_) {}
+    }
+    const { fb, lsd } = siteTokens();
+    return fb && lsd ? { fb, lsd, doc: unfollowDocId } : null;
   }
 
   async function unfollowOne(s, u) {
@@ -795,6 +809,187 @@
     unfollow.wake?.();
   }
 
+  // ---------- Story viewers (your own stories) ----------
+  // Opening "Seen by" on one of your stories makes the site load
+  // POST /api/v1/media/<story pk>/list_reel_media_viewer/ (observed 2026-11-30: form body with
+  // include_blacklist_sample, the max_id cursor of later pages, jazoest and fb_dtsg; 20, then 50 per
+  // page). Those answers are read here without any request of our own. Only for a story you chose to
+  // watch, content asks for the first page(s) of that same request again, paced and one at a time,
+  // through the shared queue / cooldown. Session tokens are used in memory only, never sent out.
+  const SV_PATH = /^\/api\/v1\/media\/(\d{5,32})(?:_\d{1,32})?\/list_reel_media_viewer\/?$/;
+  const SV_HOURLY_LIMIT = 40;
+  const svLog = [];
+  const svRequests = []; // times of own viewer-list requests in the last hour
+  const svFirstPage = new Map(); // story pk → time of the last own first-page request
+  let svBusy = false, svLast = 0, svMethod = 'POST', svDtsg = null;
+  function svlog(msg) {
+    svLog.push(`${new Date().toLocaleTimeString()} ${msg}`);
+    if (svLog.length > 60) svLog.shift();
+  }
+
+  // Parameters of the site's request to repeat: never the cursor or a session token (content.js
+  // saves these). Only short, plain values.
+  const SV_PRIVATE = /^(max_id|fb_dtsg|jazoest|lsd|av)$|^__|token|dtsg/i;
+  function svQuery(params) {
+    const out = {};
+    let n = 0;
+    for (const [k, v] of params instanceof URLSearchParams ? params : Object.entries(params || {})) {
+      if (SV_PRIVATE.test(k) || !/^[a-z_]{1,40}$/.test(k) || typeof v !== 'string' || v.length > 200) continue;
+      if (++n > 12) break;
+      out[k] = v;
+    }
+    return out;
+  }
+
+  function storyViewerRequest(url, body, method) {
+    try {
+      const u = new URL(url, location.origin);
+      const m = u.origin === location.origin && SV_PATH.exec(u.pathname);
+      if (!m) return null;
+      const form = typeof body === 'string' && body.length <= 65536 ? new URLSearchParams(body)
+        : body instanceof URLSearchParams ? body : null;
+      const params = form || u.searchParams;
+      const maxId = params.get('max_id') || u.searchParams.get('max_id');
+      const dtsg = form?.get('fb_dtsg');
+      return { storyPk: m[1], maxId: maxId && maxId.length <= 512 ? maxId : null, query: svQuery(params),
+        method: form || String(method || '').toUpperCase() === 'POST' ? 'POST' : 'GET',
+        dtsg: typeof dtsg === 'string' && dtsg.length <= 4096 ? dtsg : null };
+    } catch (_) { return null; }
+  }
+
+  // One page of the viewer list, in the site's order: viewers who liked the story first, then the
+  // rest by most recent view (owner, 2026-11-30). `viewers` (same order) carries has_liked.
+  function storyViewerPage(data) {
+    if (!data || typeof data !== 'object' || !Array.isArray(data.users)) return null;
+    const users = [], seen = new Set(), liked = new Set();
+    for (const v of Array.isArray(data.viewers) ? data.viewers.slice(0, 500) : []) {
+      const pk = v?.user?.pk ?? v?.user?.id;
+      if (v?.has_liked === true && pk != null) liked.add(String(pk));
+    }
+    for (const raw of data.users.slice(0, 500)) {
+      const u = scanUser(raw && typeof raw.user === 'object' && typeof raw.username !== 'string' ? raw.user : raw);
+      if (!u || seen.has(u.pk)) continue;
+      seen.add(u.pk);
+      users.push({ pk: u.pk, username: u.username, fullName: u.fullName, pic: u.pic, liked: liked.has(u.pk) });
+    }
+    const num = (...vs) => vs.find((v) => Number.isSafeInteger(v) && v >= 0) ?? null;
+    const next = typeof data.next_max_id === 'string' || typeof data.next_max_id === 'number' ? String(data.next_max_id) : '';
+    const media = data.updated_media && typeof data.updated_media === 'object' ? data.updated_media : null;
+    const owner = media?.user?.pk ?? media?.user?.id ?? media?.owner?.pk ?? null;
+    return {
+      users,
+      total: num(data.total_viewer_count, data.user_count, data.viewer_count),
+      next: next && next.length <= 512 && users.length ? next : null,
+      ownerPk: owner != null ? String(owner) : null,
+      takenAt: Number.isSafeInteger(media?.taken_at) ? media.taken_at * 1000 : null
+    };
+  }
+
+  // The site's own viewer-list answer.
+  function onSiteViewerList(text, site, status) {
+    const req = storyViewerRequest(site.url, site.body, site.method);
+    if (!req || typeof text !== 'string' || status < 200 || status >= 300) return;
+    let data = null;
+    try { data = JSON.parse(text.replace(/^\s*for\s*\(;;\);\s*/, '')); } catch (_) {}
+    const page = storyViewerPage(data);
+    const me = cookie('ds_user_id');
+    if (!page || !/^\d{1,32}$/.test(me) || (page.ownerPk && page.ownerPk !== me)) {
+      svlog(`site list for story ${req.storyPk}: not used (${page ? 'not your story' : 'unexpected shape'})`);
+      return;
+    }
+    svMethod = req.method;
+    if (req.dtsg) svDtsg = { pk: me, fb: req.dtsg };
+    svlog(`site list for story ${req.storyPk}: ${page.users.length} viewers${req.maxId ? ' (next page)' : ''}, total ${page.total ?? '?'}`);
+    send({ source: 'ighd-sv-page', origin: 'site', storyPk: req.storyPk, ownerPk: me, maxId: req.maxId,
+      query: req.query, at: Date.now(), ...page });
+  }
+
+  // Other requests that look like a viewer list, so a site change can be diagnosed.
+  function noteViewerCandidate(url, body) {
+    try {
+      const path = new URL(url, location.origin).pathname;
+      if (SV_PATH.test(path)) return;
+      const name = typeof body === 'string' ? /fb_api_req_friendly_name=([^&]{1,120})/.exec(body)?.[1] : null;
+      if (/viewer|seen_?by/i.test(path) || /viewer|seenby/i.test(name || '')) {
+        svlog(`unrecognized viewer-like request: ${path}${name ? ` (${decodeURIComponent(name)})` : ''}`);
+      }
+    } catch (_) {}
+  }
+
+  async function fetchStoryViewers(storyPk, query, maxId) {
+    const wait = svLast + 1500 + Math.floor(Math.random() * 1500) - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    if (Date.now() < retryAfterUntil) return { ok: false, reason: 'cooldown', retryAt: retryAfterUntil, serious: Date.now() < seriousUntil };
+    const me = cookie('ds_user_id');
+    if (!/^\d{1,32}$/.test(me)) return { ok: false, reason: 'logged-out' };
+    const params = new URLSearchParams(query);
+    if (maxId) params.set('max_id', maxId);
+    let url = `${location.origin}/api/v1/media/${storyPk}/list_reel_media_viewer/`;
+    const init = { headers: apiRequestHeaders(), credentials: 'include' };
+    if (svMethod === 'POST') {
+      // Like the site: the form body carries its session token (from the page, memory only).
+      const fb = svDtsg?.pk === me ? svDtsg.fb : siteTokens().fb;
+      if (!fb) return { ok: false, reason: 'session-unavailable' };
+      params.set('jazoest', `2${[...fb].reduce((sum, c) => sum + c.charCodeAt(0), 0)}`);
+      params.set('fb_dtsg', fb);
+      Object.assign(init, { method: 'POST', body: params.toString(),
+        headers: { ...init.headers, 'content-type': 'application/x-www-form-urlencoded' } });
+    } else if (params.toString()) {
+      url += `?${params}`;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    svLast = Date.now();
+    svRequests.push(svLast);
+    if (!maxId) svFirstPage.set(storyPk, svLast);
+    try {
+      let res;
+      try {
+        res = await origFetch(url, { ...init, signal: controller.signal });
+      } catch (e) { coolDown(60000); return { ok: false, reason: 'network' }; }
+      noteRateLimit(res);
+      if (res.status === 429) return { ok: false, reason: 'rate-limit', retryAt: retryAfterUntil };
+      const text = await readResponseText(res);
+      if (text == null) { coolDown(60000); return { ok: false, reason: 'error' }; }
+      const blocked = blockReason(res, text);
+      if (blocked) {
+        coolDown(900000);
+        svlog(`watch story ${storyPk}: stopped, Instagram answered with a block (${blocked.slice(0, 120)})`);
+        return { ok: false, reason: 'blocked', retryAt: retryAfterUntil };
+      }
+      let data = null;
+      try { data = JSON.parse(text.replace(/^\s*for\s*\(;;\);\s*/, '')); } catch (_) {}
+      const page = res.ok && data?.status !== 'fail' ? storyViewerPage(data) : null;
+      if (!page) {
+        coolDown(60000);
+        svlog(`watch story ${storyPk}: HTTP ${res.status}, unexpected answer`);
+        return { ok: false, reason: 'error', retryAt: retryAfterUntil };
+      }
+      if (page.ownerPk && page.ownerPk !== me) return { ok: false, reason: 'not-own' };
+      svlog(`watch story ${storyPk}: ${page.users.length} viewers${maxId ? ' (next page)' : ''}, total ${page.total ?? '?'}`);
+      return { ok: true, page: { ...page, ownerPk: me, at: Date.now() } };
+    } finally { clearTimeout(timer); }
+  }
+
+  // A check asked by content.js for a story you watch. Refuses rather than queueing up.
+  function checkStoryViewers(d) {
+    const reply = (msg) => send({ source: 'ighd-sv-result', id: d.id, storyPk: d.storyPk, ...msg });
+    const now = Date.now();
+    while (svRequests.length && svRequests[0] < now - 3600000) svRequests.shift();
+    if (typeof d.storyPk !== 'string' || !/^\d{5,32}$/.test(d.storyPk)) return reply({ ok: false, reason: 'invalid' });
+    const maxId = d.maxId == null ? null : typeof d.maxId === 'string' && d.maxId.length <= 512 ? d.maxId : undefined;
+    if (maxId === undefined || !d.query || typeof d.query !== 'object') return reply({ ok: false, reason: 'invalid' });
+    if (svBusy || scan || unfollow) return reply({ ok: false, reason: 'busy' });
+    if (now < retryAfterUntil) return reply({ ok: false, reason: 'cooldown', retryAt: retryAfterUntil, serious: now < seriousUntil });
+    if (svRequests.length >= SV_HOURLY_LIMIT) return reply({ ok: false, reason: 'limit' });
+    // A first page per story at most every 4 minutes, whatever content.js asks.
+    if (!maxId && now - (svFirstPage.get(d.storyPk) || 0) < 240000) return reply({ ok: false, reason: 'busy' });
+    svBusy = true;
+    serial(() => fetchStoryViewers(d.storyPk, svQuery(d.query), maxId))
+      .catch((e) => ({ ok: false, reason: 'error', detail: String(e?.message || '') }))
+      .then(reply).finally(() => { svBusy = false; });
+  }
+
   // ---------- Watching the site's own requests ----------
 
   // When logged in, profile data is loaded from /api/graphql (no trailing slash).
@@ -841,9 +1036,15 @@
         };
         noteApiHeaders(url, req.headers);
         noteMutationRequest(url, init.body);
+        noteViewerCandidate(url, req.body);
       }
     } catch (_) {}
     const res = await origFetch.apply(this, args);
+    if (req && storyViewerRequest(req.url)) {
+      try {
+        readResponseText(res.clone()).then((t) => onSiteViewerList(t, req, res.status)).catch(() => {});
+      } catch (_) {} // Never affects the site's own response.
+    }
     if (themed) {
       try {
         readResponseText(res.clone()).then((t) => checkThemeResponse(res.status, t)).catch(() => {});
@@ -877,6 +1078,11 @@
           }
           if (this.responseType === '' || this.responseType === 'text') handleText(this.responseText, this.__igt);
           else if (this.responseType === 'json') handleObject(this.response, this.__igt);
+          if (storyViewerRequest(this.__igt.url)) {
+            const text = this.responseType === 'json' ? JSON.stringify(this.response ?? null)
+              : this.responseType === '' || this.responseType === 'text' ? this.responseText : null;
+            onSiteViewerList(text, this.__igt, this.status);
+          }
         } catch (_) {}
       });
       this.__igtListening = true;
@@ -895,6 +1101,7 @@
       this.__igt.body = bodyText(body);
       noteApiHeaders(this.__igt.url, this.__igt.headers);
       noteMutationRequest(this.__igt.url, body);
+      noteViewerCandidate(this.__igt.url, this.__igt.body);
     }
     return origSend.call(this, body);
   };
@@ -921,6 +1128,8 @@
       startUnfollow(e.data.id, e.data.pks);
     } else if (e.data?.source === 'ighd-nf-unfollow-cancel' && typeof e.data.id === 'string') {
       cancelUnfollow(e.data.id);
+    } else if (e.data?.source === 'ighd-sv-check' && typeof e.data.id === 'string') {
+      checkStoryViewers(e.data);
     } else if (e.data?.source === 'ighd-log' && typeof e.data.text === 'string') {
       slog(e.data.text);
     } else if (e.data?.source === 'ighd-music-status-result'
@@ -938,6 +1147,12 @@
     console.log(songLog.join('\n') || '(no events yet)');
     send({ source: 'ighd-music-status' });
     return songLog.length;
+  };
+
+  // Diagnostic for the story views feature: what was recognized, checked or stopped.
+  window.igtStoryViewsStatus = () => {
+    console.log(svLog.join('\n') || '(no viewer lists seen yet: open "Seen by" on one of your stories)');
+    return svLog.length;
   };
 
   if (document.readyState === 'loading') {

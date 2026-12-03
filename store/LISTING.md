@@ -43,6 +43,12 @@ with 1.3–2.3 second pauses and an extra 5–15 second break every 15 requests,
 block or error without retrying. Instagram may limit accounts for automated activity; use it rarely. It does not unlock
 private accounts, bypass access restrictions, or make unavailable media downloadable.
 
+Story views compare readings of the viewer list of the user's own stories to show who watched more
+than once (always as a minimum). Opening Seen by adds no request. Only for a story the user chooses to
+Watch, the extension re-reads the top of that list every 10–15 minutes while an Instagram tab is
+open, at most 40 requests an hour, until the story expires, and stops at the first limit or error
+from Instagram (a check with no answer at all is skipped; three in a row stop it).
+
 Selected unfollows are a separate, confirmed action on completed scan results. Review the exact
 accounts, then confirm to send Instagram's own unfollow mutation, one request at a time with
 4–4.8 second pauses and an extra 5-minute break every 5 accounts. Cancel stops remaining actions;
@@ -85,14 +91,15 @@ access is requested.
 
 ### downloads
 
-Save a media file, or the non-followers list as CSV, only when the user clicks a download / export
+Save a media file, or the non-followers / story views list as CSV, only when the user clicks a download / export
 control. Downloads go to the browser's normal download system. For small story videos, the extension may pass a locally repaired video as a data URL.
 
 ### storage
 
 Remember, on the user's computer, the non-followers whitelist (account ids and usernames the user
-chose to keep) and the "Show verified accounts" choice, so later scans do not list them again. Stored
-in chrome.storage.local only; never sent to the developer or any server, and removed on uninstall.
+chose to keep) and the "Show verified accounts" choice, so later scans do not list them again; and, for
+the user's own stories, viewer ids / usernames with repeat-view counts and the last list reading, kept
+7 days so counting continues after a restart. Stored in chrome.storage.local only; never sent to the developer or any server, and removed on uninstall.
 
 ### offscreen
 
@@ -109,7 +116,7 @@ stops when the tab leaves the post, hides, disconnects or loses its heartbeat.
   storage on instagram.com. Files are saved at the user's request. Non-followers scan results (the
   user's own follower relationships) stay in tab memory and leave the browser only as a CSV the user
   chooses to save. The whitelist the user builds (ids / usernames) and one filter choice are kept in
-  chrome.storage.local on the device.
+  chrome.storage.local on the device, as are the user's own stories' viewer counts (7 days).
 - The owner must read and certify the dashboard's current privacy disclosures personally, keeping
   answers consistent with PRIVACY.md. No certification or developer agreement has been accepted here.
 

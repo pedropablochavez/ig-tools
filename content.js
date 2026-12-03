@@ -22,6 +22,13 @@
   // Messages come from intercept.js, running in this same page.
   const fromPage = (e) => e.source === window && e.origin === location.origin;
 
+  // Development only: forwards a reload request to background.js, which acts only if the message
+  // carries the contents of the git-ignored dev-reload.token in the extension folder (see there).
+  window.addEventListener('message', (e) => {
+    if (!fromPage(e) || e.data?.source !== 'ighd-dev-reload' || typeof e.data.token !== 'string') return;
+    try { chrome.runtime.sendMessage({ type: 'dev-reload', token: e.data.token.slice(0, 200) }); } catch (_) {}
+  });
+
   // Retain recent data only; infinite scrolling must not grow tab caches indefinitely.
   function remember(store, key, value, limit = 500) {
     store.delete(key);

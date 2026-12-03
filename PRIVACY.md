@@ -39,6 +39,19 @@
   computer, so they apply to later scans. Instagram's pages cannot read this storage, and it is never
   sent anywhere. You can remove entries in the panel's Whitelist view; uninstalling the extension
   deletes it. At most 5,000 accounts are kept.
+- **Story views.** When you open "Seen by" on one of your own stories, the extension reads the viewer
+  list the website loaded (no extra request) and compares it with its previous reading to count who
+  watched again. Only if you press **Watch** on a story, the extension re-requests the top of that
+  same list from instagram.com every 10–15 minutes while an Instagram tab is open, until the story
+  expires: usually one request per check (the whole list once first), at most 40 an hour, one at a
+  time, with no retry after a rate limit, block or error (a check that gets no answer at all is
+  skipped until the next usual time; three in a row stop watching). Like the website's request, it carries your
+  page's session token, which is used in memory only and never stored or sent anywhere else. The viewers' account ids, usernames and names, whether they liked the story, their repeat-view counts
+  and the last reading of each story are saved in the extension's own local storage on your computer
+  for 7 days (at most 30 stories), so counting can continue after a restart. Instagram's pages cannot
+  read this storage and it is never sent anywhere. **Clear data** in the panel or uninstalling deletes
+  it; **Export CSV** saves a file through your browser's download feature. Instagram may restrict
+  accounts for automated activity; this feature is optional.
 - **Chat themes.** When you open a direct-message conversation, the extension turns on the flag in the
   website's own conversation request that asks Instagram to include that chat's theme. No other
   request is made and nothing else in the request changes. The theme's colors and background image
@@ -64,10 +77,10 @@
 
 | Permission | Why |
 | --- | --- |
-| `https://www.instagram.com/*` | To show the buttons and viewer on profiles, posts and stories, read your own lists when you start a scan, and unfollow selected scan results only after confirmation. |
-| `downloads` | To save a file (media, or the non-followers CSV) to your computer when you click a download / export button. |
+| `https://www.instagram.com/*` | To show the buttons and viewer on profiles, posts and stories, read your own lists when you start a scan, unfollow selected scan results only after confirmation, and re-read your own stories' viewer lists only for stories you chose to watch. |
+| `downloads` | To save a file (media, or the non-followers / story views CSV) to your computer when you click a download / export button. |
 | `offscreen` | To play the selected post's music in a bundled extension document when page autoplay requires a click. |
-| `storage` | To remember the non-followers whitelist and the "Show verified accounts" choice on your computer. |
+| `storage` | To remember the non-followers whitelist, the "Show verified accounts" choice and story view counts on your computer. |
 
 ## Contact
 

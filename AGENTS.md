@@ -173,6 +173,41 @@ selection-based Add to whitelist remains. Row button width is bounded for narrow
 request or storage behavior changed. Existing whitelist / scroll tests and headless Brave UI
 checks at 1440 and 390 px cover both the row action and the separate batch action.
 
+## Story views (v2.7.0, 2026-11-30)
+
+Owner request: count who watched their own story more than once. Design, observed request and
+details: STORY_REVIEWS_DESIGN.md. The list shows each viewer once: **likers first**, then the rest by
+most recent view (owner's correction during testing). The site loads it with XHR
+`POST /api/v1/media/<pk>/list_reel_media_viewer/` (cursor `max_id` in the form body, with `fb_dtsg`);
+no per-view time exists. `intercept.js` reads those answers passively (`ighd-sv-page`, `liked` from
+`viewers[].has_liked`) and, for stories the owner pressed **Watch** on, handles `ighd-sv-check` by
+sending the same POST (token from the site's request / page, memory only; stored parameters never
+include cursor or tokens). Shared `serial` / `retryAfterUntil`, 1.5–3 s between pages, first page
+per story ≥ 4 min apart, ≤ 40 per hour, no retry. Owner-approved active exception like the scan.
+`story-views-core.js` (pure, tested) compares non-likers only: an account counts again if it now sits
+above someone who was above it, or above an account known to have watched since (new viewer after a
+complete reading, an account outside the last-read top part now above one inside it, or one that
+overtook inside that top part) — and so does every account above those (fixed 2026-12-02 after the
+owner asked to detect everything provable). Counts are minimums. `tests/story-views-sim.js` checks
+against a simulated list that nothing provable is missed and nothing over-counted; keep it passing.
+Owner (2026-12-02): "no falle las veces que SÍ puede detectar"; they know the two blind spots.
+Network / timeout / own hourly limit / short non-429 pause skip one check (three in a row stop);
+429, block, unexpected answer or a 429 / block pause (`serious`) stop at once, no retry.
+`story-views.js` keeps `storyViews` in `chrome.storage.local` (7 days, 30 stories), checks
+every 10–15 min in one tab (storage lease), reads the whole list once (≤ 20 pages) then the top (≤ 6, whole after a gap), resumes after
+reload / restart, and labels repeat views found across readings > 35 min apart "could be more"
+(owner request after a shutdown: say "at least", never exact).
+Panel at bottom 248 px, button at 200 px; reuses the non-followers panel CSS via
+`:is(#ighd-nf, #ighd-sv)`. Verified in the owner's Brave on 2026-11-30 with their secondary account
+(×2 label, "At least 3 views" from an automatic check, 13 likers), and the 2026-12-02 fix live
+(greenidea staying first above pepis after both watched again → ×3, owner's two accounts). Instagram's own Seen by dialog can
+loop on empty pages (~3 requests/s) while open: tell the owner to close it. IG Tools is loaded unpacked
+from this folder; Claude in Chrome cannot open `brave://extensions`. Owner wants Claude to reload it
+itself: `background.js` reloads the extension on `{source: 'ighd-dev-reload', token}` posted in an
+Instagram tab (forwarded by content.js) only if the token equals the git-ignored `dev-reload.token`
+in this folder (not in git or the ZIP, so published copies ignore it). Rotate the token after use.
+`igtStoryViewsStatus()` logs readings / checks. 13 tests in `tests/story-views.test.js`; 144 total.
+
 ## Chat themes (v2.5.0, safety pause and composer in v2.5.1)
 
 Owner asked to see chat themes on the web, with nothing to enable besides the extension, and approved
@@ -482,4 +517,4 @@ and the audio engine / error. The owner requires playback without changing site 
 - `node --test tests/music-autoplay.test.js` runs the shipped music controller in a `vm` with stubbed
   media and DOM events, covering blocked playback, gesture recovery, focus changes and cancellation.
 - Real UI checks need the owner's logged-in browser.
-- Full suite: `node --test tests/*.test.js` (includes selected-unfollow request / cancellation tests).
+- Full suite: `node --test tests/*.test.js` (includes selected-unfollow and story views tests).
