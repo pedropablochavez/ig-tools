@@ -46,10 +46,10 @@
   expires: usually one request per check (the whole list once first), at most 40 an hour, one at a
   time, with no retry after a rate limit, block or error (a check that gets no answer at all is
   skipped until the next usual time; three in a row stop watching). Like the website's request, it carries your
-  page's session token, which is used in memory only and never stored or sent anywhere else. The viewers' account ids, usernames and names, whether they liked the story, their repeat-view counts
+  page's session token, which is used in memory only and never stored or sent anywhere else. The viewers' account ids, usernames and names, whether they liked the story, their repeat-view counts, the profile photo address of repeat viewers
   and the last reading of each story are saved in the extension's own local storage on your computer
   for 7 days (at most 30 stories), so counting can continue after a restart. Instagram's pages cannot
-  read this storage and it is never sent anywhere. **Clear data** in the panel or uninstalling deletes
+  read this storage and it is never sent anywhere. **Remove** deletes one story's data; **Clear data** in the panel or uninstalling deletes
   it; **Export CSV** saves a file through your browser's download feature. Instagram may restrict
   accounts for automated activity; this feature is optional.
 - **Chat themes.** When you open a direct-message conversation, the extension turns on the flag in the

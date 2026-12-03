@@ -20,6 +20,8 @@
 
   const isPk = (v) => typeof v === 'string' && /^\d{1,32}$/.test(v);
   const isName = (v) => typeof v === 'string' && /^[a-z0-9._]{1,30}$/.test(v);
+  // Profile photo address on Instagram's image servers (only kept for repeat viewers).
+  const isPic = (v) => typeof v === 'string' && v.length <= 1000 && /^https:\/\/[^/?#]*(cdninstagram\.com|fbcdn\.net)\//.test(v);
 
   function takenFromPk(pk, now = Date.now()) {
     try {
@@ -47,7 +49,7 @@
         if (!isPk(vpk) || !v || !isName(v.u) || !Number.isSafeInteger(v.views) || v.views < 1) continue;
         viewers[vpk] = { u: v.u, f: typeof v.f === 'string' ? v.f.slice(0, 100) : '', first: num(v.first),
           views: v.views, gap: Number.isSafeInteger(v.gap) && v.gap >= 0 ? Math.min(v.gap, v.views - 1) : 0, l: v.l === true,
-          last: num(v.last), base: Number.isSafeInteger(v.base) ? v.base : -1 };
+          last: num(v.last), base: Number.isSafeInteger(v.base) ? v.base : -1, ...(isPic(v.p) ? { p: v.p } : {}) };
       }
       const w = s.watch && typeof s.watch === 'object' ? s.watch : {};
       state.stories[pk] = {
@@ -123,7 +125,7 @@
     return { origin, at, base, baseComplete: story.complete, baseDeep: story.complete || story.deep, baseAt: story.snapshotAt,
       baseFresh: Math.min(story.fresh || 0, base.length), baseTotal: story.total,
       unordered: new Set(Object.keys(story.viewers).filter((pk) => !inBase.has(pk))),
-      baseRev: story.rev, list: [], seen: new Set(), likers: new Set(), next: null, pages: 0, gapNoted: false };
+      baseRev: story.rev, list: [], seen: new Set(), likers: new Set(), pics: new Map(), next: null, pages: 0, gapNoted: false };
   }
 
   function addGap(story, from, to) {
@@ -142,11 +144,12 @@
     for (const u of page.users || []) {
       if (!isPk(u?.pk) || !isName(u.username) || session.seen.has(u.pk)) continue;
       session.seen.add(u.pk);
+      if (isPic(u.pic)) session.pics.set(u.pk, u.pic);
       const liked = u.liked === true;
       // Likers are listed first whatever their last view: only the others are compared.
       if (liked) session.likers.add(u.pk); else session.list.push(u.pk);
       const v = story.viewers[u.pk];
-      if (v) { v.u = u.username; v.f = String(u.fullName || '').slice(0, 100); v.l = liked; }
+      if (v) { v.u = u.username; v.f = String(u.fullName || '').slice(0, 100); v.l = liked; if (v.views > 1 && isPic(u.pic)) v.p = u.pic; }
       else story.viewers[u.pk] = { u: u.username, f: String(u.fullName || '').slice(0, 100), first: session.at, views: 1, gap: 0, last: null, base: -1, l: liked };
     }
     story.likers = Math.max(session.likers.size, session.pages > 1 ? story.likers : 0);
@@ -164,6 +167,7 @@
         v.views++;
         if (acrossGap) v.gap++;
         v.last = session.at;
+        if (session.pics.has(pk)) v.p = session.pics.get(pk);
         counted.push(pk);
       }
     }
@@ -223,7 +227,7 @@
   // Accounts that watched a story more than once, most views first.
   function repeatViewers(story) {
     return Object.entries(story.viewers).filter(([, v]) => v.views > 1)
-      .map(([pk, v]) => ({ pk, username: v.u, fullName: v.f, views: v.views, gap: v.gap, last: v.last, liked: v.l }))
+      .map(([pk, v]) => ({ pk, username: v.u, fullName: v.f, views: v.views, gap: v.gap, last: v.last, liked: v.l, pic: v.p || null }))
       .sort((a, b) => b.views - a.views || (b.last ?? 0) - (a.last ?? 0));
   }
 
@@ -233,8 +237,9 @@
     for (const s of Object.values(state.stories)) {
       if (s.owner !== owner) continue;
       for (const [pk, v] of Object.entries(s.viewers)) {
-        const a = by.get(pk) || { pk, username: v.u, fullName: v.f, stories: 0, repeated: 0, views: 0, gap: 0 };
+        const a = by.get(pk) || { pk, username: v.u, fullName: v.f, stories: 0, repeated: 0, views: 0, gap: 0, pic: null };
         a.username = v.u;
+        if (v.p && (!a.pic || (s.snapshotAt ?? 0) >= (a.picAt ?? 0))) { a.pic = v.p; a.picAt = s.snapshotAt ?? 0; }
         a.stories++;
         a.views += v.views;
         a.gap += v.gap;

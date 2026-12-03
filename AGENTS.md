@@ -197,6 +197,7 @@ Network / timeout / own hourly limit / short non-429 pause skip one check (three
 every 10–15 min in one tab (storage lease), reads the whole list once (≤ 20 pages) then the top (≤ 6, whole after a gap), resumes after
 reload / restart, and labels repeat views found across readings > 35 min apart "could be more"
 (owner request after a shutdown: say "at least", never exact).
+Each story has a two-click Remove; repeat viewers' profile photo address is saved (`p`).
 Panel at bottom 248 px, button at 200 px; reuses the non-followers panel CSS via
 `:is(#ighd-nf, #ighd-sv)`. Verified in the owner's Brave on 2026-11-30 with their secondary account
 (×2 label, "At least 3 views" from an automatic check, 13 likers), and the 2026-12-02 fix live
@@ -206,7 +207,7 @@ from this folder; Claude in Chrome cannot open `brave://extensions`. Owner wants
 itself: `background.js` reloads the extension on `{source: 'ighd-dev-reload', token}` posted in an
 Instagram tab (forwarded by content.js) only if the token equals the git-ignored `dev-reload.token`
 in this folder (not in git or the ZIP, so published copies ignore it). Rotate the token after use.
-`igtStoryViewsStatus()` logs readings / checks. 13 tests in `tests/story-views.test.js`; 144 total.
+`igtStoryViewsStatus()` logs readings / checks. 15 tests in `tests/story-views.test.js`; 146 total.
 
 ## Chat themes (v2.5.0, safety pause and composer in v2.5.1)
 

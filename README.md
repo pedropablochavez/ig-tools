@@ -165,7 +165,8 @@ have watched again.
 2. Click **Story views** (bottom right, on your profile or your story) and press **Watch** on the
    story. From then on, one Instagram tab re-reads the list every 10–15 minutes, even in the
    background, until the story expires. **Stop** ends it at any time.
-3. **Details** lists who watched more than once ("At least 3 views"); **Export CSV** saves the data.
+3. **Details** lists who watched more than once, with their profile photo ("At least 3 views");
+   **Export CSV** saves the data. **Remove** (click twice) stops watching a story and deletes its data.
    In the Seen by list, those accounts get a "×3" label.
 
 **When a repeat view is certain.** Example: the last reading was Ana, Ben, Carla (non-likers, most
@@ -195,9 +196,11 @@ watching with no automatic retry. A check that gets no answer at all (offline, c
 skipped until the next usual time; three in a row stop watching. Instagram may limit accounts for
 automated activity.
 
-**Data.** Viewer ids, usernames, names, whether they liked the story, the counts and the last reading
-are saved in the extension's own storage on your computer for 7 days (30 stories at most), never
-uploaded. **Clear data** in the panel deletes them.
+**Data.** Viewer ids, usernames, names, whether they liked the story, the counts, the profile photo
+address of people who watched more than once (refreshed at each reading; Instagram's photo addresses
+expire after some days, then an empty circle shows) and the last reading are saved in the extension's
+own storage on your computer for 7 days (30 stories at most), never uploaded. **Remove** deletes one
+story's data; **Clear data** deletes all of it.
 
 ## Website and store distribution
 

@@ -376,7 +376,8 @@ function storyViews({ storage = {}, reply = () => ({ ok: false, reason: 'error' 
     postMessage: (msg) => {
       if (msg.source === 'ighd-sv-check') {
         checks.push(plain(msg));
-        setImmediate(() => deliver({ source: 'ighd-sv-result', id: msg.id, storyPk: msg.storyPk, ...reply(msg, checks.length) }));
+        const r = reply(msg, checks.length); // null: the answer is delivered by the test itself
+        if (r) setImmediate(() => deliver({ source: 'ighd-sv-result', id: msg.id, storyPk: msg.storyPk, ...r }));
       }
     }
   };
@@ -516,4 +517,59 @@ test('a check without an answer is skipped, three in a row or a 429 pause stop w
   w = sv.storage.storyViews.stories[STORY].watch;
   assert.equal(w.on, false);
   assert.equal(w.stopped, 'rate-limit');
+});
+
+test('Remove deletes one story after a second click, and a check in flight does not bring it back', async () => {
+  const sv = storyViews({ reply: () => null });
+  const other = storyPk(3 * 3600000);
+  for (const pk of [STORY, other]) {
+    sv.deliver({ source: 'ighd-sv-page', origin: 'site', storyPk: pk, ownerPk: ME, maxId: null, query: {},
+      at: Date.now() - 20 * MIN, users: people(1, 2, 3), total: 3, next: null });
+  }
+  await until(() => Object.keys(sv.storage.storyViews?.stories || {}).length === 2, 'two stories');
+  sv.t.startWatch({ isTrusted: true }, STORY);
+  await until(() => sv.storage.storyViews.stories[STORY].watch.on, 'watch on');
+
+  sv.t.btn.click();
+  const remove = () => sv.t.panel.all().filter((e) => e.tagName === 'BUTTON' && /^(Remove|Click again to remove)$/.test(e.textContent.trim()));
+  assert.equal(remove().length, 2, 'one Remove button per story');
+  remove()[0].click();
+  assert.equal(remove()[0].textContent.trim(), 'Click again to remove');
+  assert.equal(remove()[1].textContent.trim(), 'Remove', 'only that story is armed');
+  assert.ok(sv.storage.storyViews.stories[STORY], 'nothing deleted after one click');
+
+  // A watch check is waiting for Instagram's answer when the story is removed.
+  const check = sv.t.runCheck(STORY);
+  await until(() => sv.checks.length === 1, 'check sent');
+  remove()[0].click();
+  await until(() => !sv.storage.storyViews.stories[STORY], 'removed');
+  assert.ok(sv.storage.storyViews.stories[other], 'the other story is kept');
+  sv.deliver({ source: 'ighd-sv-result', id: sv.checks[0].id, storyPk: STORY, ...ok([2, 1, 3]) });
+  await check;
+  for (let i = 0; i < 20; i++) await tick();
+  assert.equal(sv.storage.storyViews.stories[STORY], undefined, 'the late answer does not recreate it');
+  assert.equal(sv.checks.length, 1, 'no further page requested');
+  assert.match(sv.t.btn.textContent, /^Story views$/, 'no story watched any more');
+});
+
+test('repeat viewers keep their profile photo (saved, refreshed, validated)', () => {
+  const SV = core();
+  const state = SV.emptyState();
+  const story = SV.ensureStory(state, STORY, ME, null, Date.now());
+  const pic = (n, v = 1) => `https://scontent.cdninstagram.com/v/t51/${n}_${v}.jpg?oe=AB`;
+  const users = (order, v) => order.map((n) => ({ ...viewer(n), pic: pic(n, v) }));
+  const read = (order, at, v) => SV.applyPage(state, SV.startSession(story, 'watch', at), STORY,
+    { users: users(order, v), total: order.length, next: null, ownerPk: ME }, at);
+  const t = Date.now() - 40 * MIN;
+  read([1, 2, 3], t, 1);
+  assert.equal(story.viewers[pks(1)[0]].p, undefined, 'not saved for single views');
+  read([3, 1, 2], t + 12 * MIN, 1);
+  assert.equal(story.viewers[pks(3)[0]].p, pic(3, 1));
+  read([3, 1, 2], t + 24 * MIN, 2);
+  assert.equal(story.viewers[pks(3)[0]].p, pic(3, 2), 'a newer address replaces the old one');
+  assert.equal(plain(SV.repeatViewers(story))[0].pic, pic(3, 2));
+  assert.equal(plain(SV.allStories(state, ME))[0].pic, pic(3, 2));
+  const saved = plain(state);
+  saved.stories[STORY].viewers[pks(3)[0]].p = 'https://evil.example/x.jpg';
+  assert.equal(SV.cleanState(saved).stories[STORY].viewers[pks(3)[0]].p, undefined, 'only Instagram image servers');
 });

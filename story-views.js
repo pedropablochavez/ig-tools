@@ -22,10 +22,10 @@
   let viewerName = null;
   let checking = null;
   let lastSitePk = null; // the own story whose list the site loaded last in this tab
-  const pics = new Map(); // avatars of this tab only, never saved
+  const pics = new Map(); // avatars seen in this tab (newest address); repeat viewers' are also saved
   const siteSessions = new Map(); // story pk → the reading in progress while you scroll "Seen by"
   const pending = new Map(); // request id → resolve
-  const ui = { view: 'list', story: null, clearArmed: false };
+  const ui = { view: 'list', story: null, clearArmed: false, removeArmed: null };
 
   // ---------- Storage ----------
   // Every change re-reads storage first, so two Instagram tabs do not overwrite each other.
@@ -155,12 +155,14 @@
         if (!result.ok) break;
         rememberPics(result.page.users);
         await mutate((s) => {
+          if (!s.stories[pk]) return; // removed from the panel during the check
           const story = SV.ensureStory(s, pk, me(), result.page, result.page.at);
           session ||= SV.startSession(story, 'watch', result.page.at);
           SV.applyPage(s, session, pk, { ...result.page, ownerPk: me() }, result.page.at);
         });
+        if (!session) return;
         maxId = session.next;
-      } while (SV.needMorePages(session, state.stories[pk], maxPages));
+      } while (state.stories[pk] && SV.needMorePages(session, state.stories[pk], maxPages));
       const now = Date.now();
       await mutate((s) => {
         const story = s.stories[pk];
@@ -301,6 +303,7 @@
     document.getElementById('ighd-nf')?.remove();
     ui.view = 'list';
     ui.clearArmed = false;
+    ui.removeArmed = null;
     document.body.appendChild(panel);
     render();
   });
@@ -392,12 +395,39 @@
       h('p', { class: 'ighd-nf-meta', text: `${watchLine(s)}${s.snapshotAt ? ` · last reading ${ago(s.snapshotAt)}` : ''}` }),
       h('div', { class: 'ighd-sv-row' },
         h('button', { type: 'button', class: 'ighd-nf-row-btn', text: 'Details', on: () => { ui.view = 'story'; ui.story = s.pk; render(); } }),
-        watchButton(s)));
+        watchButton(s), removeButton(s, 'ighd-nf-row-btn')));
+  }
+
+  // Removes one story from the panel: stops watching it and deletes its readings and counts.
+  // Opening "Seen by" on it again starts it over from a new first reading.
+  function removeButton(s, cls = '') {
+    const armed = ui.removeArmed === s.pk;
+    return h('button', { type: 'button', class: `${cls}${armed ? ' ighd-nf-danger' : ''}`.trim(),
+      text: armed ? 'Click again to remove' : 'Remove', title: "Stop watching and delete this story's data", on: () => removeStory(s.pk) });
+  }
+  function removeStory(pk) {
+    if (ui.removeArmed !== pk) {
+      ui.removeArmed = pk;
+      render();
+      setTimeout(() => { if (ui.removeArmed === pk) { ui.removeArmed = null; render(); } }, 5000);
+      return;
+    }
+    ui.removeArmed = null;
+    if (ui.story === pk) { ui.view = 'list'; ui.story = null; }
+    siteSessions.delete(pk);
+    mutate((s) => { if (s.stories[pk]?.owner === me()) delete s.stories[pk]; }).then(() => toast('Story removed'));
+  }
+
+  function avatar(src) {
+    if (!src) return h('span', { class: 'ighd-nf-nopic' });
+    const img = h('img', { src, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' });
+    // Instagram's photo addresses expire after some days: show the empty circle instead.
+    img.addEventListener('error', () => img.replaceWith(h('span', { class: 'ighd-nf-nopic' })));
+    return img;
   }
 
   function row(u, line, extra) {
-    const pic = pics.get(u.pk);
-    return h('li', {}, pic ? h('img', { src: pic, alt: '', loading: 'lazy' }) : h('span', { class: 'ighd-nf-nopic' }),
+    return h('li', {}, avatar(pics.get(u.pk) || u.pic),
       h('a', { href: `/${u.username}/`, target: '_blank', rel: 'noopener' }, h('strong', { text: `@${u.username}` }),
         h('span', { text: line }), extra ? h('span', { class: 'ighd-sv-gap', text: extra }) : null));
   }
@@ -425,7 +455,7 @@
       v.gap ? `${v.gap === 1 ? '1 of these was' : `${v.gap} of these were`} seen after a time without readings: could be more` : null)))
       : h('p', { class: 'ighd-nf-meta', text: 'Nobody yet. Repeat views appear after a second reading of the list.' }));
     actions.push(h('button', { type: 'button', text: 'Back', on: () => { ui.view = 'list'; render(); } }),
-      watchButton(s), h('button', { type: 'button', class: 'ighd-nf-primary', text: 'Export CSV', on: () => exportCsv([s]) }));
+      watchButton(s), removeButton(s), h('button', { type: 'button', class: 'ighd-nf-primary', text: 'Export CSV', on: () => exportCsv([s]) }));
   }
 
   function clearData() {

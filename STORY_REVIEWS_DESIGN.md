@@ -190,6 +190,11 @@ Passive snapshots stay the default; watch mode only adds snapshots.
 - UI: "Story views" / "Watching n stories" button (own profile, own story pages incl. the id-less
   `/stories/<you>/`, or while watching); panel with story cards, details (likers note, gaps), All
   stories, CSV, two-step Clear data; "×n" labels next to repeat viewers in Seen by (seen by the owner).
+- Owner requests (2026-12-02): a two-click **Remove** per story (stops watching, deletes its data; a
+  check already waiting for Instagram's answer does not bring it back), and profile photos in the
+  panel. Photos were tab memory only, so they were missing after a reload or when another tab ran
+  the check; repeat viewers' photo address (`p`, Instagram image servers only) is now saved and
+  refreshed at each reading, with the empty circle when an address has expired.
 - Limits: likers' repeat views cannot be counted; the most recent non-liker watching again is
   invisible until someone else watches in between; several views between readings count once.
 - Tests: `tests/story-views.test.js` (13, including the simulation).
