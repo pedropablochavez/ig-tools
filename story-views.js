@@ -25,7 +25,7 @@
   const pics = new Map(); // avatars seen in this tab (newest address); repeat viewers' are also saved
   const siteSessions = new Map(); // story pk → the reading in progress while you scroll "Seen by"
   const pending = new Map(); // request id → resolve
-  const ui = { view: 'list', story: null, clearArmed: false, removeArmed: null };
+  const ui = { view: 'list', story: null, clearArmed: false, removeArmed: null, help: false };
 
   // ---------- Storage ----------
   // Every change re-reads storage first, so two Instagram tabs do not overwrite each other.
@@ -316,93 +316,141 @@
     btn.textContent = watching.length ? `Watching ${watching.length === 1 ? 'story' : `${watching.length} stories`}` : 'Story views';
     btn.dataset.watching = String(!!watching.length);
     if (!panel.isConnected) return;
-    const key = `${ui.view}:${ui.story}`;
+    const key = `${ui.view}:${ui.story}:${ui.help}`;
     const scrollTop = key === renderedView ? body.scrollTop : 0;
     renderedView = key;
     const stories = ownStories();
     const parts = [], actions = [];
     const story = ui.story && state.stories[ui.story]?.owner === me() ? state.stories[ui.story] : null;
+    let title = 'Story views', back = null;
     if (ui.view === 'story' && story) {
+      title = storyTitle(story);
+      back = () => { ui.view = 'list'; render(); };
       renderStory(story, parts, actions);
     } else if (ui.view === 'all') {
+      title = 'All stories';
+      back = () => { ui.view = 'list'; render(); };
       const all = SV.allStories(state, me());
-      parts.push(h('p', { class: 'ighd-nf-summary', text: `${fmt(all.length)} ${all.length === 1 ? 'account' : 'accounts'} watched a story more than once` }),
-        h('p', { class: 'ighd-nf-meta', text: `Over the ${fmt(stories.length)} stories kept (up to 7 days).` }));
-      parts.push(h('ul', { class: 'ighd-nf-list' }, ...all.map((a) => row(a,
-        `${a.repeated} of ${a.stories} ${a.stories === 1 ? 'story' : 'stories'} more than once · at least ${fmt(a.views)} views in total`))));
-      actions.push(h('button', { type: 'button', text: 'Back', on: () => { ui.view = 'list'; render(); } }));
+      parts.push(h('p', { class: 'ighd-sv-lead', text: all.length
+        ? `${fmt(all.length)} ${all.length === 1 ? 'person' : 'people'} watched one of your stories more than once`
+        : 'Nobody has watched a story more than once yet.' }),
+      h('p', { class: 'ighd-nf-meta', text: `Over the ${fmt(stories.length)} ${stories.length === 1 ? 'story' : 'stories'} kept (up to 7 days).` }));
+      if (all.length) {
+        parts.push(h('ul', { class: 'ighd-nf-list ighd-sv-people' }, ...all.map((a) => row(a,
+          `More than once on ${a.repeated} of ${a.stories} ${a.stories === 1 ? 'story' : 'stories'}`, null, `${fmt(a.views)} views`))));
+      }
     } else {
       ui.view = 'list';
-      parts.push(h('p', { text: 'Instagram lists each viewer once: people who liked the story first, then the rest with '
-        + 'whoever watched most recently on top. IG Tools compares readings of that list to count repeat views. Counts are minimums.' }));
       const current = ownStoryPk();
+      // First time, or asked for: the steps. Otherwise behind the "?" button.
+      if (ui.help || (!stories.length && !watching.length)) parts.push(howTo());
       if (current && !state.stories[current]) {
-        parts.push(h('div', { class: 'ighd-sv-story' }, h('strong', { text: 'This story' }),
-          h('p', { class: 'ighd-nf-meta', text: 'Tap "Seen by" (the viewer list) to take a first reading.' }),
-          state.query ? h('button', { type: 'button', class: 'ighd-nf-row-btn', text: 'Watch', on: (e) => startWatch(e, current) }) : null));
-      }
-      if (!stories.length && !current) {
-        parts.push(h('p', { class: 'ighd-nf-meta', text: 'No stories yet. Open one of your stories and tap "Seen by". '
-          + 'IG Tools starts counting from that first reading.' }));
+        parts.push(h('div', { class: 'ighd-sv-story ighd-sv-new' }, h('strong', { text: 'This story is not counted yet' }),
+          h('p', { class: 'ighd-nf-meta', text: 'Tap "Seen by" ("Visto por") at the bottom left of the story. Once the list has '
+            + 'loaded, close it and press Watch here.' }),
+          state.query ? h('div', { class: 'ighd-sv-row' }, h('button', { type: 'button', class: 'ighd-sv-btn-primary', text: 'Watch', on: (e) => startWatch(e, current) })) : null));
       }
       for (const s of stories) parts.push(storyCard(s));
-      parts.push(h('p', { class: 'ighd-nf-warn', text: 'Watching checks the list every 10–15 minutes while an Instagram tab is open. '
-        + 'These are automatic requests; Instagram may limit them. A rate limit, block or error from Instagram stops watching '
-        + 'without retrying; a check without an answer is skipped (three in a row stop it).' }),
-        h('p', { class: 'ighd-nf-meta', text: 'Saved only in the extension on this computer for 7 days. Nothing is sent anywhere.' }));
-      actions.push(h('button', { type: 'button', text: 'All stories', on: () => { ui.view = 'all'; render(); } }),
-        h('button', { type: 'button', class: 'ighd-nf-primary', text: 'Export CSV', on: () => exportCsv(stories) }),
-        h('button', { type: 'button', class: ui.clearArmed ? 'ighd-nf-danger' : '', text: ui.clearArmed ? 'Click again to clear' : 'Clear data', on: clearData }));
+      if (stories.length) {
+        parts.push(h('p', { class: 'ighd-sv-foot', text: 'Checks are automatic requests to Instagram, which may limit them: IG Tools then stops '
+          + 'watching by itself. Saved only on this computer for 7 days.' }));
+        actions.push(h('button', { type: 'button', text: 'All stories', on: () => { ui.view = 'all'; render(); } }),
+          h('button', { type: 'button', text: 'Export CSV', on: () => exportCsv(stories) }),
+          h('button', { type: 'button', class: `ighd-sv-quiet${ui.clearArmed ? ' ighd-nf-danger' : ''}`, text: ui.clearArmed ? 'Click again to delete all' : 'Clear data', on: clearData }));
+      }
     }
     body.replaceChildren(...parts);
     panel.replaceChildren(
-      h('div', { class: 'ighd-nf-head' }, h('strong', { text: 'Story views' }),
+      h('div', { class: 'ighd-nf-head' },
+        back ? h('button', { type: 'button', class: 'ighd-sv-back', 'aria-label': 'Back', text: '‹', on: back }) : null,
+        h('strong', { text: title }),
+        ui.view === 'list' ? h('button', { type: 'button', class: `ighd-sv-help${ui.help ? ' on' : ''}`, 'aria-label': 'How it works', title: 'How it works', text: '?',
+          on: () => { ui.help = !ui.help; render(); } }) : null,
         h('button', { type: 'button', class: 'ighd-nf-close', 'aria-label': 'Close', text: '✕', on: () => panel.remove() })),
-      body, h('div', { class: 'ighd-nf-actions' }, ...actions));
+      ...[body, actions.filter(Boolean).length ? h('div', { class: 'ighd-nf-actions' }, ...actions) : null].filter(Boolean));
     body.scrollTop = scrollTop;
   }
 
-  function watchLine(s) {
-    const w = s.watch;
-    if (!w.on && w.stopped === 'expired') return 'Watching ended when the story expired';
-    if (w.on) {
-      if (checking === s.pk) return 'Watching · checking now';
-      const skipped = w.skipped ? ` (last check skipped: ${SKIPPED[w.skipped] || 'a temporary problem'})` : '';
-      return `Watching · next check ${w.nextAt ? time(w.nextAt) : 'soon'}${skipped}`;
-    }
-    if (w.stopped && w.stopped !== 'user') {
-      const retry = w.retryAt > Date.now() ? ` You can start again after ${time(w.retryAt)}.` : '';
-      return `Watching stopped${w.stoppedAt ? ` at ${time(w.stoppedAt)}` : ''}: ${REASONS[w.stopped] || 'unknown error.'}${retry}`;
-    }
-    return 'Not watching';
+  // The steps, in the words of the site's own buttons.
+  function howTo() {
+    const step = (n, strong, text) => h('li', {}, h('span', { class: 'ighd-sv-num', text: String(n) }),
+      h('div', {}, h('strong', { text: strong }), h('span', { text })));
+    return h('div', { class: 'ighd-sv-howto' },
+      h('strong', { class: 'ighd-sv-howto-title', text: 'See who watches your story more than once' }),
+      h('ol', {},
+        step(1, 'Open your story and tap "Seen by"', ' ("Visto por", bottom left). IG Tools notes who watched. Close the list once it has loaded.'),
+        step(2, 'Press Watch here', '. Every 10–15 minutes IG Tools checks that list again by itself, while an Instagram tab is open (it can be in the background) and the computer is on.'),
+        step(3, 'See who came back', '. Instagram moves people who watch again to the top of the list. IG Tools notices it and shows them here, and a ×2 label in "Seen by".')),
+      h('p', { class: 'ighd-nf-meta', text: 'Counts are minimums ("at least"): two views between checks look like one, and people who liked '
+        + 'the story are always listed first, so their repeat views cannot be seen. Views while the computer was off count once and say "could be more".' }));
   }
+
   const SKIPPED = { network: 'no answer from Instagram', timeout: 'no answer from Instagram',
     limit: 'hourly safety limit', cooldown: 'pause after an earlier error' };
   const expired = (s) => Date.now() > s.expiresAt;
+  const storyTitle = (s) => (s.takenAt ? `Story from ${when(s.takenAt)}` : 'Story');
+
+  // A short state for the card's label, and one line with the details.
+  function status(s) {
+    const w = s.watch;
+    if (w.on) return w.skipped ? ['Watching', 'warn'] : ['Watching', 'on'];
+    if (expired(s)) return ['Expired', 'off'];
+    if (w.stopped && w.stopped !== 'user') return ['Stopped', 'warn'];
+    return ['Not watching', 'off'];
+  }
+  function watchLine(s) {
+    const w = s.watch;
+    const last = s.snapshotAt ? `last check ${ago(s.snapshotAt)}` : '';
+    if (w.on) {
+      if (checking === s.pk) return 'Checking now…';
+      const skipped = w.skipped ? ` · last check skipped: ${SKIPPED[w.skipped] || 'a temporary problem'}` : '';
+      return `Watching · next check ${w.nextAt ? time(w.nextAt) : 'soon'}${skipped}`;
+    }
+    if (w.stopped && w.stopped !== 'user' && w.stopped !== 'expired' && !expired(s)) {
+      const retry = w.retryAt > Date.now() ? ` You can press Watch again after ${time(w.retryAt)}.` : '';
+      return `Watching stopped${w.stoppedAt ? ` at ${time(w.stoppedAt)}` : ''}: ${REASONS[w.stopped] || 'unknown error.'}${retry}`;
+    }
+    if (expired(s)) return `The story expired${last ? ` · ${last}` : ''}`;
+    return `Not watching${last ? ` · ${last}` : ''} · press Watch to keep counting`;
+  }
   function watchButton(s) {
     if (expired(s)) return null;
-    return s.watch.on ? h('button', { type: 'button', class: 'ighd-nf-row-btn', text: 'Stop', on: () => stopWatchClick(s.pk) })
-      : state.query ? h('button', { type: 'button', class: 'ighd-nf-row-btn', text: 'Watch', on: (e) => startWatch(e, s.pk) }) : null;
+    return s.watch.on ? h('button', { type: 'button', class: 'ighd-sv-btn', text: 'Stop', title: 'Stop the automatic checks', on: () => stopWatchClick(s.pk) })
+      : state.query ? h('button', { type: 'button', class: 'ighd-sv-btn-primary', text: 'Watch', title: 'Check the viewer list every 10–15 minutes', on: (e) => startWatch(e, s.pk) }) : null;
+  }
+
+  function stats(s, repeats) {
+    const left = s.expiresAt - Date.now();
+    const stat = (value, label) => h('div', { class: 'ighd-sv-stat' }, h('b', { text: value }), h('span', { text: label }));
+    return h('div', { class: 'ighd-sv-stats' },
+      stat(fmt(s.total ?? s.snapshot.length), 'viewers'),
+      stat(fmt(repeats.length), 'watched again'),
+      stat(left > 0 ? `${Math.max(1, Math.round(left / 3600000))} h` : '—', left > 0 ? 'left' : 'expired'));
   }
 
   function storyCard(s) {
     const repeats = SV.repeatViewers(s);
-    const left = s.expiresAt - Date.now();
+    const [label, tone] = status(s);
+    const open = () => { ui.view = 'story'; ui.story = s.pk; render(); };
+    const faces = repeats.slice(0, 5);
     return h('div', { class: 'ighd-sv-story' },
-      h('strong', { text: `Story · ${s.takenAt ? when(s.takenAt) : 'time unknown'}` }),
-      h('p', { class: 'ighd-nf-meta', text: `${left > 0 ? `${Math.max(1, Math.round(left / 3600000))} h left` : 'Expired'} · `
-        + `${fmt(s.total ?? s.snapshot.length)} viewers · ${fmt(repeats.length)} watched more than once` }),
-      h('p', { class: 'ighd-nf-meta', text: `${watchLine(s)}${s.snapshotAt ? ` · last reading ${ago(s.snapshotAt)}` : ''}` }),
+      h('div', { class: 'ighd-sv-top' }, h('strong', { text: storyTitle(s) }), h('span', { class: `ighd-sv-pill ${tone}`, text: label })),
+      stats(s, repeats),
+      faces.length ? h('button', { type: 'button', class: 'ighd-sv-faces', title: 'See who', on: open },
+        ...faces.map((v) => h('span', { class: 'ighd-sv-face' }, avatar(pics.get(v.pk) || v.pic), h('i', { text: `×${v.views}` }))),
+        h('span', { class: 'ighd-sv-more', text: repeats.length > faces.length ? `+${repeats.length - faces.length} more` : 'See who' })) : null,
+      h('p', { class: `ighd-sv-line ${tone}`, text: watchLine(s) }),
       h('div', { class: 'ighd-sv-row' },
-        h('button', { type: 'button', class: 'ighd-nf-row-btn', text: 'Details', on: () => { ui.view = 'story'; ui.story = s.pk; render(); } }),
-        watchButton(s), removeButton(s, 'ighd-nf-row-btn')));
+        watchButton(s),
+        h('button', { type: 'button', class: 'ighd-sv-btn', text: 'Details', on: open }),
+        removeButton(s)));
   }
 
   // Removes one story from the panel: stops watching it and deletes its readings and counts.
   // Opening "Seen by" on it again starts it over from a new first reading.
-  function removeButton(s, cls = '') {
+  function removeButton(s) {
     const armed = ui.removeArmed === s.pk;
-    return h('button', { type: 'button', class: `${cls}${armed ? ' ighd-nf-danger' : ''}`.trim(),
+    return h('button', { type: 'button', class: `ighd-sv-remove${armed ? ' armed' : ''}`,
       text: armed ? 'Click again to remove' : 'Remove', title: "Stop watching and delete this story's data", on: () => removeStory(s.pk) });
   }
   function removeStory(pk) {
@@ -426,36 +474,36 @@
     return img;
   }
 
-  function row(u, line, extra) {
+  function row(u, line, extra, count) {
     return h('li', {}, avatar(pics.get(u.pk) || u.pic),
       h('a', { href: `/${u.username}/`, target: '_blank', rel: 'noopener' }, h('strong', { text: `@${u.username}` }),
-        h('span', { text: line }), extra ? h('span', { class: 'ighd-sv-gap', text: extra }) : null));
+        h('span', { text: line }), extra ? h('span', { class: 'ighd-sv-gap', text: extra }) : null),
+      count ? h('span', { class: 'ighd-sv-count', text: count }) : null);
   }
 
   function renderStory(s, parts, actions) {
     const repeats = SV.repeatViewers(s);
-    parts.push(h('p', { class: 'ighd-nf-summary', text: repeats.length === 1 ? '1 person watched this story more than once'
-        : `${fmt(repeats.length)} people watched this story more than once` }),
-      h('p', { class: 'ighd-nf-meta', text: `Posted ${s.takenAt ? when(s.takenAt) : '(time unknown)'} · ${fmt(s.total ?? s.snapshot.length)} viewers · `
-        + `${fmt(s.checks)} readings since ${s.firstAt ? when(s.firstAt) : '—'}` }),
-      h('p', { class: 'ighd-nf-meta', text: watchLine(s) }));
+    const [, tone] = status(s);
+    parts.push(stats(s, repeats), h('p', { class: `ighd-sv-line ${tone}`, text: watchLine(s) }));
+    parts.push(h('p', { class: 'ighd-sv-lead', text: repeats.length === 1 ? '1 person watched this story more than once'
+      : repeats.length ? `${fmt(repeats.length)} people watched this story more than once` : 'Nobody has watched it again yet' }));
+    parts.push(repeats.length ? h('ul', { class: 'ighd-nf-list ighd-sv-people' }, ...repeats.map((v) => row(v, `At least ${v.views} views`,
+      v.gap ? 'Could be more: seen again while there were no checks' : null, `×${v.views}`)))
+      : h('p', { class: 'ighd-nf-meta', text: s.watch.on ? 'They appear here after the next check.' : 'Press Watch so IG Tools keeps checking the list.' }));
+    const notes = [
+      'Several views between two checks look like one.',
+      'Someone already at the top who watches again does not move, so it shows only once someone else watches in between.'
+    ];
+    if (s.likers) notes.push(`${fmt(s.likers)} ${s.likers === 1 ? 'person' : 'people'} liked this story. Instagram always lists them first, so their repeat views cannot be counted.`);
     if (s.gaps.length) {
-      parts.push(h('p', { class: 'ighd-nf-note', text: 'Times without readings (computer off, Brave closed or not watching): '
-        + s.gaps.slice(-4).map((g) => `${when(g.from)} – ${time(g.to)}`).join(', ') }),
-        h('p', { class: 'ighd-nf-note', text: 'Someone who watched again during those times counts only once, so they may have watched more often. '
-          + 'Views counted while readings were running are certain.' }));
+      notes.push('Times without readings (computer off, Brave closed or not watching): '
+        + s.gaps.slice(-4).map((g) => `${when(g.from)} – ${time(g.to)}`).join(', ')
+        + '. Someone who watched again during those times counts only once, so they may have watched more often.');
     }
-    parts.push(h('p', { class: 'ighd-nf-meta', text: 'Each count is a minimum: several views between two readings count once, '
-      + 'and a new view by the person already at the top of the list cannot be seen.' }));
-    if (s.likers) {
-      parts.push(h('p', { class: 'ighd-nf-meta', text: `${fmt(s.likers)} ${s.likers === 1 ? 'viewer' : 'viewers'} liked this story. `
-        + 'Instagram always lists them first, so their repeat views cannot be counted.' }));
-    }
-    parts.push(repeats.length ? h('ul', { class: 'ighd-nf-list' }, ...repeats.map((v) => row(v, `At least ${v.views} views`,
-      v.gap ? `${v.gap === 1 ? '1 of these was' : `${v.gap} of these were`} seen after a time without readings: could be more` : null)))
-      : h('p', { class: 'ighd-nf-meta', text: 'Nobody yet. Repeat views appear after a second reading of the list.' }));
-    actions.push(h('button', { type: 'button', text: 'Back', on: () => { ui.view = 'list'; render(); } }),
-      watchButton(s), removeButton(s), h('button', { type: 'button', class: 'ighd-nf-primary', text: 'Export CSV', on: () => exportCsv([s]) }));
+    parts.push(h('details', { class: 'ighd-sv-why', ...(s.gaps.length ? { open: '' } : {}) }, h('summary', { text: 'Why "at least"?' }),
+      h('ul', {}, ...notes.map((n) => h('li', { text: n })))),
+      h('p', { class: 'ighd-nf-meta', text: `${fmt(s.checks)} ${s.checks === 1 ? 'reading' : 'readings'} since ${s.firstAt ? when(s.firstAt) : '—'}` }));
+    actions.push(watchButton(s), h('button', { type: 'button', text: 'Export CSV', on: () => exportCsv([s]) }), removeButton(s));
   }
 
   function clearData() {

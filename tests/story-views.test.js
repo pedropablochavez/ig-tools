@@ -440,8 +440,8 @@ test('watching counts repeat views, survives a restart and marks the time the co
   later.t.render();
   const text = later.t.panel.textContent;
   assert.match(text, /2 people watched this story more than once/);
-  assert.match(text, /@friend4 At least 2 views 1 of these was seen after a time without readings: could be more/);
-  assert.match(text, /@friend3 At least 2 views(?! 1 of these)/);
+  assert.match(text, /@friend4 At least 2 views Could be more: seen again while there were no checks/);
+  assert.match(text, /@friend3 At least 2 views(?! Could be more)/);
   assert.match(text, /Times without readings \(computer off, Brave closed or not watching\): .* – .*may have watched more often/);
 });
 
@@ -486,7 +486,7 @@ test('a check without an answer is skipped, three in a row or a 429 pause stop w
   assert.ok(next >= 9.9 * MIN && next <= 15 * MIN, `next check at the usual time (${next / MIN} min)`);
   sv.body.appendChild(sv.t.panel);
   sv.t.render();
-  assert.match(sv.t.panel.textContent, /Watching · next check .* \(last check skipped: no answer from Instagram\)/);
+  assert.match(sv.t.panel.textContent, /Watching · next check .* · last check skipped: no answer from Instagram/);
 
   // An answer resets the count; a pause after an unrelated error waits past it.
   answer = ok([2, 1, 3]);
@@ -572,4 +572,19 @@ test('repeat viewers keep their profile photo (saved, refreshed, validated)', ()
   const saved = plain(state);
   saved.stories[STORY].viewers[pks(3)[0]].p = 'https://evil.example/x.jpg';
   assert.equal(SV.cleanState(saved).stories[STORY].viewers[pks(3)[0]].p, undefined, 'only Instagram image servers');
+});
+
+test('the steps show by themselves until there is a story, then behind the ? button', async () => {
+  const sv = storyViews({ path: '/me.user/' });
+  await tick();
+  sv.t.btn.click();
+  assert.match(sv.t.panel.textContent, /1 Open your story and tap "Seen by"/);
+  assert.match(sv.t.panel.textContent, /2 Press Watch here/);
+  sv.deliver({ source: 'ighd-sv-page', origin: 'site', storyPk: STORY, ownerPk: ME, maxId: null, query: {},
+    at: Date.now() - 20 * MIN, users: people(1, 2), total: 2, next: null });
+  await until(() => sv.storage.storyViews?.stories?.[STORY], 'reading');
+  await until(() => !/Press Watch here/.test(sv.t.panel.textContent), 'steps hidden');
+  assert.match(sv.t.panel.textContent, /Not watching · last check .* · press Watch to keep counting/);
+  sv.t.panel.all().find((e) => e.tagName === 'BUTTON' && e.textContent === '?').click();
+  assert.match(sv.t.panel.textContent, /Press Watch here/);
 });

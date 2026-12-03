@@ -195,6 +195,11 @@ Passive snapshots stay the default; watch mode only adds snapshots.
   panel. Photos were tab memory only, so they were missing after a reload or when another tab ran
   the check; repeat viewers' photo address (`p`, Instagram image servers only) is now saved and
   refreshed at each reading, with the empty circle when an address has expired.
+- Owner request (2026-12-03): friendlier panel and clearer instructions. Story cards show a status
+  label, three numbers (viewers, watched again, hours left), the faces of repeat viewers with ×n and
+  one status line; three numbered steps (in the site's words, "Seen by" / "Visto por") show by
+  themselves until there is a story, then behind a "?" button; the limits moved into a folded
+  "Why "at least"?" in the details. Neutral colors (no Instagram blue).
 - Limits: likers' repeat views cannot be counted; the most recent non-liker watching again is
   invisible until someone else watches in between; several views between readings count once.
 - Tests: `tests/story-views.test.js` (13, including the simulation).
