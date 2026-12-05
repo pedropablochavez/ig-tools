@@ -29,34 +29,29 @@ function core() {
 
 // ---------- Counting logic ----------
 
-test('a viewer who overtakes someone, or sits above a new viewer, watched again', () => {
+test('a viewer who overtakes someone watched again; nothing else proves a view (2026-12-04)', () => {
   const SV = core();
   // C overtook A and B; D did not move.
-  assert.deepEqual(plain(SV.detectRepeats(pks(3, 1, 2, 4), pks(1, 2, 3, 4), true)), pks(3));
-  // N (5) is new; A above N watched after N's first view, so A watched again.
-  assert.deepEqual(plain(SV.detectRepeats(pks(1, 5, 2, 3), pks(1, 2, 3), true)), pks(1));
-  // If the earlier reading was only the top of the list, an unknown account may be old: no claim.
-  assert.deepEqual(plain(SV.detectRepeats(pks(1, 5, 2, 3), pks(1, 2, 3), false)), []);
+  assert.deepEqual(plain(SV.detectRepeats(pks(3, 1, 2, 4), pks(1, 2, 3, 4))), pks(3));
+  // N (5) is new and below A: N may have watched before the last reading and reached the list late
+  // (observed 2026-12-04), so A above N proves nothing.
+  assert.deepEqual(plain(SV.detectRepeats(pks(1, 5, 2, 3), pks(1, 2, 3))), []);
   // The account already at the top watching again changes nothing: it cannot be detected.
-  assert.deepEqual(plain(SV.detectRepeats(pks(1, 2, 3), pks(1, 2, 3), true)), []);
+  assert.deepEqual(plain(SV.detectRepeats(pks(1, 2, 3), pks(1, 2, 3))), []);
   // Only the top part read now: the rest of the earlier order is kept below it.
   assert.deepEqual(plain(SV.mergeSnapshot(pks(3, 1), pks(1, 2, 3, 4))), pks(3, 1, 2, 4));
 });
 
 test('a reading of only the top of the list still proves a repeat view (observed 2026-11-30)', () => {
   const SV = core();
-  // 12:43: your tab loaded only the first page (20 of 408). pepis (8) had just watched again, so it
-  // was first; antomarcos (50) was not in that page. Being first, pepis cannot overtake anyone later.
-  const top20 = [8, ...Array.from({ length: 20 }, (_, i) => i + 1).filter((n) => n !== 8)];
-  // 12:58: antomarcos watched after 12:43 (it is above accounts of that first page), then pepis
-  // watched again (above antomarcos). Accounts 1–7 and 9–20 kept their order; 60 is an old viewer
-  // from further down that did not move.
+  // 12:43: your tab loaded only the first page (20 of 408): 1–20 in that order.
+  const top20 = Array.from({ length: 20 }, (_, i) => i + 1);
+  // 12:58: 8 is now above 1–7: it watched again. 30, 31 and 50 are new; 60 is an old viewer from
+  // further down that did not move.
   const cur = pks(30, 31, 8, 50, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 60);
-  assert.deepEqual(plain(SV.detectRepeats(cur, pks(...top20), false, 20)), pks(8));
-  // Without knowing how much of the earlier list was read, nothing can be proven.
-  assert.deepEqual(plain(SV.detectRepeats(cur, pks(...top20), false, 0)), []);
+  assert.deepEqual(plain(SV.detectRepeats(cur, pks(...top20))), pks(8));
   // An account from below the earlier top that stays below all of it proves nothing.
-  assert.deepEqual(plain(SV.detectRepeats(pks(1, 2, 3, 60), pks(1, 2, 3), false, 3)), []);
+  assert.deepEqual(plain(SV.detectRepeats(pks(1, 2, 3, 60), pks(1, 2, 3))), []);
 
   const state = SV.emptyState();
   const story = SV.ensureStory(state, STORY, ME, null, Date.now());
@@ -64,9 +59,8 @@ test('a reading of only the top of the list still proves a repeat view (observed
   const site = SV.startSession(story, 'site', t);
   SV.applyPage(state, site, STORY, { users: people(...top20), total: 408, next: '20', ownerPk: ME }, t);
   assert.equal(story.complete, false);
-  assert.equal(story.fresh, 20);
   const watch = SV.startSession(story, 'watch', Date.now());
-  assert.deepEqual(plain(SV.applyPage(state, watch, STORY, { users: people(30, 31, 8, 50, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 60),
+  assert.deepEqual(plain(SV.applyPage(state, watch, STORY, { users: people(...cur.map((pk) => Number(pk) - 1000)),
     total: 409, next: '20', ownerPk: ME })), pks(8));
   assert.equal(story.viewers[pks(8)[0]].views, 2);
   assert.equal(SV.needMorePages(watch, story, 10), true, 'reads the whole list once after a partial reading');
@@ -89,6 +83,54 @@ test('viewers who liked are listed first and kept out of the comparison (observe
   assert.deepEqual(plain(read([liker(2), liker(91), liker(90), ...people(3, 1, 4)], t + 24 * MIN)), []);
   assert.equal(story.viewers[pks(2)[0]].views, 1);
   assert.equal(story.likers, 3);
+});
+
+test('viewers who reacted are listed first too: never counted for staying above newer viewers (2026-12-03)', () => {
+  const SV = core();
+  const state = SV.emptyState();
+  const story = SV.ensureStory(state, STORY, ME, null, Date.now());
+  const liker = (n) => ({ ...viewer(n), liked: true });
+  const reactor = (n) => ({ ...viewer(n), reacted: true });
+  const read = (users, at) => SV.applyPage(state, SV.startSession(story, 'watch', at), STORY,
+    { users, total: users.length, next: null, ownerPk: ME }, at);
+  const t = Date.now() - 30 * MIN;
+  // Observed: likers, then the account that reacted, then everyone else by most recent view.
+  read([liker(90), reactor(5), ...people(1, 2, 3)], t);
+  assert.deepEqual(plain(story.snapshot), pks(1, 2, 3), 'the reactor is not part of the compared order');
+  const fresh = [];
+  for (let i = 1; i <= 5; i++) {
+    fresh.unshift(10 + i);
+    assert.deepEqual(plain(read([liker(90), reactor(5), ...people(...fresh, 1, 2, 3)], t + i * 2 * MIN)), []);
+  }
+  assert.equal(story.viewers[pks(5)[0]].views, 1);
+  assert.equal(story.viewers[pks(5)[0]].x, true);
+  assert.equal(story.likers, 2, 'likers and reactors together');
+  // An account that reacted later leaves the order, like a new liker: not a view.
+  assert.deepEqual(plain(read([liker(90), reactor(5), reactor(3), ...people(20, ...fresh, 1, 2)], t + 14 * MIN)), []);
+  assert.equal(story.viewers[pks(3)[0]].views, 1);
+});
+
+test('stories counted with the earlier rules keep their counts; new readings use the current rules (2026-12-04)', () => {
+  const SV = core();
+  const t = Date.now() - 30 * MIN;
+  const saved = { v: 1, speed: 'auto', stories: { [STORY]: { pk: STORY, owner: ME, takenAt: t, snapshot: pks(1, 2, 3), snapshotAt: t,
+    complete: true, deep: true, checks: 3, rev: 3, gaps: [], watch: {},
+    viewers: { [pks(1)[0]]: { u: 'friend1', f: '', first: t, views: 2, gap: 0, last: t, base: 2, p: 'https://x.cdninstagram.com/1.jpg' },
+      [pks(2)[0]]: { u: 'friend2', f: '', first: t, views: 31, gap: 1, last: t, base: 2 },
+      [pks(3)[0]]: { u: 'friend3', f: '', first: t, views: 1, gap: 0, last: null, base: -1 } } } } };
+  const state = SV.cleanState(saved);
+  const story = state.stories[STORY];
+  assert.equal(story.rules, 1);
+  // The first reading with the new rules: earlier counts stay (owner: resetting them lost data), and
+  // this reading's own repeat view (3 overtook 1 and 2) is counted.
+  assert.deepEqual(plain(SV.applyPage(state, SV.startSession(story, 'watch', t + 2 * MIN), STORY,
+    { users: people(3, 1, 2), total: 3, next: null, ownerPk: ME }, t + 2 * MIN)), pks(3));
+  assert.deepEqual(plain(Object.values(story.viewers).map((v) => [v.u, v.views, v.gap])), [['friend1', 2, 0], ['friend2', 31, 1], ['friend3', 2, 0]]);
+  assert.equal(story.viewers[pks(1)[0]].p, 'https://x.cdninstagram.com/1.jpg');
+  assert.equal(story.rules, 2);
+  assert.equal(SV.cleanState(JSON.parse(JSON.stringify(state))).stories[STORY].rules, 2, 'kept after saving');
+  // A new story uses the current rules from the start.
+  assert.equal(SV.ensureStory(SV.emptyState(), STORY, ME, null, Date.now()).rules, 2);
 });
 
 test('readings count repeat views once per change and mark readings after a gap', () => {
@@ -157,18 +199,14 @@ test('watch checks stop reading pages once the list below is unchanged', () => {
   assert.equal(fresh()([31, 1, 2, 5, 6, 8]), true, 'two missing');
 });
 
-test('an account staying above one that watched again also watched again (2026-12-02)', () => {
+test('only overtakes count, even across an older order or a former liker (2026-12-04)', () => {
   const SV = core();
-  // D (4) overtook B and C, and A stayed above D: A watched after D's new view. v2.7.0 missed A.
-  assert.deepEqual(plain(SV.detectRepeats(pks(1, 4, 2, 3), pks(1, 2, 3, 4), true, 4)), pks(1, 4));
-  // The same from a partial earlier reading (only the top 4 read; 60 was further down).
-  assert.deepEqual(plain(SV.detectRepeats(pks(1, 4, 2, 3, 60), pks(1, 2, 3, 4, 60), false, 4)), pks(1, 4));
-  // An overtake within an older, stale order is still a repeat view, but it does not prove that the
-  // accounts above it watched since the last reading (5 and 6 were not read last time).
-  assert.deepEqual(plain(SV.detectRepeats(pks(1, 2, 6, 5), pks(1, 2, 5, 6), true, 2)), pks(6));
+  // D (4) overtook B and C. A stayed on top: it may or may not have watched again, so no claim.
+  assert.deepEqual(plain(SV.detectRepeats(pks(1, 4, 2, 3), pks(1, 2, 3, 4))), pks(4));
+  // An overtake within an older order (5 and 6 were not read last time) is still a repeat view.
+  assert.deepEqual(plain(SV.detectRepeats(pks(1, 2, 6, 5), pks(1, 2, 5, 6))), pks(6));
   // A former liker back in the order: its place says nothing, about itself or the accounts above it.
-  assert.deepEqual(plain(SV.detectRepeats(pks(1, 9, 2, 3), pks(1, 2, 3), true, 3, new Set(pks(9)))), []);
-  assert.deepEqual(plain(SV.detectRepeats(pks(1, 9, 2, 3), pks(1, 2, 3), true, 3)), pks(1));
+  assert.deepEqual(plain(SV.detectRepeats(pks(1, 9, 2, 3), pks(1, 2, 3))), []);
 
   const state = SV.emptyState();
   const story = SV.ensureStory(state, STORY, ME, null, Date.now());
@@ -179,13 +217,17 @@ test('an account staying above one that watched again also watched again (2026-1
   read([liker(9), ...people(1, 2, 3, 4)], t);
   // 9 removed its like: it is back in the order, above 2 and 3, without proving a view.
   assert.deepEqual(plain(read(people(1, 9, 2, 3, 4), t + 12 * MIN)), []);
-  assert.deepEqual(plain(read(people(1, 4, 9, 2, 3), t + 24 * MIN)), pks(1, 4));
+  // 4 overtook 9, 2 and 3; 9 is in the compared order now, so overtaking it counts later.
+  assert.deepEqual(plain(read(people(1, 4, 9, 2, 3), t + 24 * MIN)), pks(4));
+  assert.deepEqual(plain(read(people(3, 1, 4, 9, 2), t + 36 * MIN)), pks(3));
 });
 
 test('random readings count every repeat view the lists prove, and never too many', () => {
   const { simulate } = require('./story-views-sim.js');
   const modes = [{}, { fans: 3 }, { fans: 3, maxNew: 1, maxRepeat: 2, firstViewers: 300 }, { likeRate: 0.2 },
-    { gapEvery: 7 }, { maxNew: 120, maxRepeat: 40, audience: 1200, readings: 25 }];
+    { gapEvery: 7 }, { maxNew: 120, maxRepeat: 40, audience: 1200, readings: 25 },
+    // Views that reach the list late (observed 2026-12-04): never counted when they did not happen.
+    { late: 0.3, minutes: [1, 2] }, { late: 0.3, lateMin: 10 }, { late: 0.1, fans: 3, minutes: [1, 2] }];
   for (const mode of modes) {
     for (let seed = 1; seed <= 12; seed++) {
       const r = simulate({ seed, ...mode });
@@ -275,6 +317,17 @@ test('the site\'s own viewer list (POST, cursor in the body) is read without any
   assert.equal(pages[1].next, null);
   assert.equal(pages[0].takenAt, 1764400000000);
 
+  // Likes, emoji reactions and replies are marked; the emoji and the reply text never leave intercept.js.
+  const r = interceptor();
+  r.siteXhr(SITE_URL, siteBody(), JSON.stringify({ users: [raw(1), raw(2), raw(3), raw(4)], viewers: [
+    { user: raw(1), has_liked: true, reply_text: '' },
+    { user: raw(2), has_liked: false, reply_text: '', emoji_reaction: { unicode: 'SMILE-X' }, emoji_reactions: [{ unicode: 'SMILE-X' }] },
+    { user: raw(3), has_liked: false, reply_text: 'REPLY-X' },
+    { user: raw(4), has_liked: false, reply_text: '', emoji_reactions: [] }], next_max_id: null, user_count: 4, status: 'ok' }));
+  const rp = r.of('ighd-sv-page')[0];
+  assert.deepEqual(rp.users.map((u) => [u.liked, u.reacted]), [[true, false], [false, true], [false, true], [false, false]]);
+  assert.ok(!/SMILE-X|REPLY-X/.test(JSON.stringify(r.messages)));
+
   const other = interceptor();
   other.siteXhr(SITE_URL, siteBody(), listJson([raw(1)], { updated_media: { user: { pk: '777' } } }));
   assert.equal(other.of('ighd-sv-page').length, 0, 'someone else\'s story is ignored');
@@ -301,7 +354,7 @@ test('a watch check repeats the site\'s POST; limits and errors stop without ret
   assert.equal(h.requests[0].init.headers['content-type'], 'application/x-www-form-urlencoded');
   assert.equal(h.requests[0].init.headers['x-csrftoken'], 'tok');
 
-  // The next page of the same check is allowed; another first page within 4 minutes is not.
+  // The next page of the same check is allowed; another first page within 90 seconds is not.
   h.post({ source: 'ighd-sv-check', id: 'c2', storyPk: STORY, query: { include_blacklist_sample: 'true', max_id: 'injected' }, maxId: '20' });
   await until(() => h.of('ighd-sv-result').length === 3, 'next page');
   assert.equal(new URLSearchParams(h.requests[1].init.body).get('max_id'), '20');
@@ -413,7 +466,7 @@ test('watching counts repeat views, survives a restart and marks the time the co
   let saved = sv.storage.storyViews.stories[STORY];
   assert.equal(saved.viewers[pks(3)[0]].views, 2);
   const next = saved.watch.nextAt - Date.now();
-  assert.ok(next >= 9.9 * MIN && next <= 15 * MIN, `next check in ${next / MIN} min`);
+  assert.ok(next >= 0.9 * MIN && next <= 2 * MIN, `next check in ${next / MIN} min (Auto, a 2-hour-old story: 1–2)`);
 
   // The computer was off for 3 hours. A new tab with the saved log resumes without an instant request.
   const later = storyViews({ storage: plain(sv.storage), reply: (msg, n) => answers[n - 1] });
@@ -483,7 +536,7 @@ test('a check without an answer is skipped, three in a row or a 429 pause stop w
   assert.equal(w.on, true, 'still watching');
   assert.equal(w.skipped, 'network');
   const next = w.nextAt - Date.now();
-  assert.ok(next >= 9.9 * MIN && next <= 15 * MIN, `next check at the usual time (${next / MIN} min)`);
+  assert.ok(next >= 0.9 * MIN && next <= 2 * MIN, `next check at the usual time (${next / MIN} min)`);
   sv.body.appendChild(sv.t.panel);
   sv.t.render();
   assert.match(sv.t.panel.textContent, /Watching · next check .* · last check skipped: no answer from Instagram/);
@@ -517,6 +570,73 @@ test('a check without an answer is skipped, three in a row or a 429 pause stop w
   w = sv.storage.storyViews.stories[STORY].watch;
   assert.equal(w.on, false);
   assert.equal(w.stopped, 'rate-limit');
+});
+
+test('Check every sets the pace, moves planned checks, and the hourly limit only postpones a check', async () => {
+  let answer = ok([1, 2, 3]);
+  const sv = storyViews({ reply: () => answer });
+  sv.deliver({ source: 'ighd-sv-page', origin: 'site', storyPk: STORY, ownerPk: ME, maxId: null, query: {},
+    at: Date.now() - 20 * MIN, users: people(1, 2, 3), total: 3, next: null });
+  await until(() => sv.storage.storyViews?.stories?.[STORY], 'reading');
+  assert.equal(sv.t.state.speed, 'auto', 'Auto by default');
+  sv.body.appendChild(sv.t.panel);
+  sv.t.render();
+  assert.match(sv.t.panel.textContent, /Check every faster while a story is new Auto 2–4 min 5–8 min 10–15 min Auto: every 1–2 min in a story's first 4 hours/);
+  sv.t.startWatch({ isTrusted: true }, STORY);
+  await until(() => sv.storage.storyViews.stories[STORY].watch.on, 'watch on');
+  await sv.t.runCheck(STORY);
+  assert.match(sv.t.panel.textContent, /Check every now every 1–2 min Auto/, 'the story is 2 hours old');
+  sv.t.setSpeed({ isTrusted: true }, 'fast');
+  await until(() => sv.storage.storyViews.speed === 'fast', '2–4');
+  assert.match(sv.t.panel.textContent, /Check every about 20 checks an hour/);
+  await sv.t.runCheck(STORY);
+  let next = sv.storage.storyViews.stories[STORY].watch.nextAt - Date.now();
+  assert.ok(next >= 1.9 * MIN && next <= 4 * MIN, `2–4: next check in ${next / MIN} min`);
+
+  sv.t.setSpeed({ isTrusted: false }, 'careful');
+  sv.t.setSpeed({ isTrusted: true }, 'sometimes');
+  await tick();
+  assert.equal(sv.storage.storyViews.speed, 'fast', 'only a real click with a known pace');
+  sv.t.setSpeed({ isTrusted: true }, 'careful');
+  await until(() => sv.storage.storyViews.speed === 'careful', 'saved');
+  next = sv.storage.storyViews.stories[STORY].watch.nextAt - Date.now();
+  assert.ok(next >= 9.9 * MIN && next <= 15 * MIN, `planned check moved to ${next / MIN} min`);
+  await sv.t.runCheck(STORY);
+  next = sv.storage.storyViews.stories[STORY].watch.nextAt - Date.now();
+  assert.ok(next >= 9.9 * MIN && next <= 15 * MIN, `next check in ${next / MIN} min`);
+  sv.t.setSpeed({ isTrusted: true }, 'fast');
+  await until(() => sv.storage.storyViews.speed === 'fast', 'back to fast');
+  next = sv.storage.storyViews.stories[STORY].watch.nextAt - Date.now();
+  assert.ok(next >= 4000 && next <= 4 * MIN, `sooner after choosing a shorter wait (${next / MIN} min)`);
+
+  // IG Tools' own hourly limit: wait until it allows a request again, never stop or count as skipped.
+  for (let i = 0; i < 4; i++) {
+    answer = { ok: false, reason: 'limit', retryAt: Date.now() + 20 * MIN };
+    await sv.t.runCheck(STORY);
+  }
+  const w = sv.storage.storyViews.stories[STORY].watch;
+  assert.equal(w.on, true);
+  assert.equal(w.skips, 0);
+  assert.equal(w.skipped, 'limit');
+  assert.ok(w.nextAt >= Date.now() + 20 * MIN, 'after the limit allows it');
+  const SV = core();
+  assert.equal(SV.cleanState({ v: 1, speed: 'nope', stories: {} }).speed, 'auto');
+  assert.equal(SV.cleanState({ v: 1, speed: 'normal', stories: {} }).speed, 'normal');
+  assert.equal(SV.cleanState({ v: 1, speed: 'auto', stories: {} }).speed, 'auto');
+
+  // Auto: 1–2 minutes in the first 4 hours (night too), then slower, and slowest from 1 to 8 a.m.
+  const H = 3600000, at = Date.UTC(2026, 11, 3, 12);
+  const pace = (ageH, hour) => SV.paceFor('auto', at - ageH * H, at, hour).join('–');
+  assert.equal(pace(0.1, 14), '1–2');
+  assert.equal(pace(3.9, 3), '1–2', 'a new story at night still gets the first hours');
+  assert.equal(pace(4.1, 14), '3–5');
+  assert.equal(pace(7.9, 23), '3–5');
+  assert.equal(pace(9, 14), '5–8');
+  assert.equal(pace(5, 1), '10–15');
+  assert.equal(pace(12, 7), '10–15');
+  assert.equal(pace(12, 8), '5–8');
+  assert.equal(SV.paceFor('auto', null, at, 14).join('–'), '5–8', 'unknown posting time: not treated as new');
+  assert.equal(SV.paceFor('fast', at, at, 3).join('–'), '2–4', 'a fixed choice ignores age and night');
 });
 
 test('Remove deletes one story after a second click, and a check in flight does not bring it back', async () => {

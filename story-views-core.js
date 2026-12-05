@@ -2,6 +2,7 @@
 // Instagram shows each viewer once: those who liked the story first, then the rest with the most
 // recent view first. Comparing two snapshots of that second part shows who watched again in
 // between; every count is therefore "at least". Likers are kept apart: their order says nothing.
+// So are viewers who reacted with an emoji (listed up there too, observed 2026-12-03) or replied.
 (function (root) {
   'use strict';
 
@@ -15,8 +16,25 @@
   // Pages per watch check: the whole list (up to 20 pages, ~970 viewers) until one reading covered
   // it, and after a gap; otherwise the top, reading on only while the order still changes.
   const FULL_PAGES = 20, TOP_PAGES = 6;
+  // Minutes between two watch checks of a story, chosen in the panel (random within the range).
+  // `auto` depends on the story (see paceFor).
+  const SPEEDS = { auto: null, fast: [2, 4], normal: [5, 8], careful: [10, 15] };
+  // Auto: most new viewers come in a story's first hours, and a repeat view only shows once the
+  // person was in an earlier reading, so checks are closest together then (owner, 2026-12-03:
+  // the first 4 hours), slower later and at night (1–8 a.m. on this computer's clock).
+  const AUTO = { firstHours: 4, first: [1, 2], night: [10, 15], nightFrom: 1, nightTo: 8, middleHours: 8, middle: [3, 5], late: [5, 8] };
+  function paceFor(speed, takenAt, now, hour = new Date(now).getHours()) {
+    if (SPEEDS[speed]) return SPEEDS[speed];
+    const age = Number.isFinite(takenAt) ? now - takenAt : Infinity;
+    if (age < AUTO.firstHours * HOUR) return AUTO.first;
+    if (hour >= AUTO.nightFrom && hour < AUTO.nightTo) return AUTO.night;
+    return age < AUTO.middleHours * HOUR ? AUTO.middle : AUTO.late;
+  }
   // Instagram ids carry their creation time: (ms since 2011-08-24 21:07:01.721 UTC) << 23.
   const IG_EPOCH = 1314220021721;
+
+  // Version of the counting rules: stories counted with older ones start their counts again.
+  const RULES = 2;
 
   const isPk = (v) => typeof v === 'string' && /^\d{1,32}$/.test(v);
   const isName = (v) => typeof v === 'string' && /^[a-z0-9._]{1,30}$/.test(v);
@@ -30,12 +48,13 @@
     } catch (_) { return null; }
   }
 
-  function emptyState() { return { v: 1, query: null, stories: {} }; }
+  function emptyState() { return { v: 1, query: null, speed: 'auto', stories: {} }; }
 
   // Keeps only well-formed data from storage.
   function cleanState(raw) {
     const state = emptyState();
     if (!raw || typeof raw !== 'object' || raw.v !== 1) return state;
+    if (typeof raw.speed === 'string' && Object.prototype.hasOwnProperty.call(SPEEDS, raw.speed)) state.speed = raw.speed;
     if (raw.query && typeof raw.query === 'object') {
       const q = {};
       for (const [k, v] of Object.entries(raw.query).slice(0, 12)) if (/^[a-z_]{1,40}$/.test(k) && typeof v === 'string' && v.length <= 500) q[k] = v;
@@ -49,15 +68,14 @@
         if (!isPk(vpk) || !v || !isName(v.u) || !Number.isSafeInteger(v.views) || v.views < 1) continue;
         viewers[vpk] = { u: v.u, f: typeof v.f === 'string' ? v.f.slice(0, 100) : '', first: num(v.first),
           views: v.views, gap: Number.isSafeInteger(v.gap) && v.gap >= 0 ? Math.min(v.gap, v.views - 1) : 0, l: v.l === true,
-          last: num(v.last), base: Number.isSafeInteger(v.base) ? v.base : -1, ...(isPic(v.p) ? { p: v.p } : {}) };
+          last: num(v.last), base: Number.isSafeInteger(v.base) ? v.base : -1, ...(v.x === true ? { x: true } : {}), ...(isPic(v.p) ? { p: v.p } : {}) };
       }
       const w = s.watch && typeof s.watch === 'object' ? s.watch : {};
       state.stories[pk] = {
         pk, owner: s.owner, takenAt: num(s.takenAt), expiresAt: num(s.expiresAt), total: Number.isSafeInteger(s.total) ? s.total : null,
         firstAt: num(s.firstAt), checks: Number.isSafeInteger(s.checks) ? s.checks : 0, rev: Number.isSafeInteger(s.rev) ? s.rev : 0,
         snapshot: Array.isArray(s.snapshot) ? s.snapshot.filter((x) => isPk(x) && viewers[x]).slice(0, MAX_VIEWERS) : [],
-        snapshotAt: num(s.snapshotAt), complete: s.complete === true, deep: s.deep === true, viewers,
-        fresh: Number.isSafeInteger(s.fresh) && s.fresh >= 0 ? s.fresh : 0,
+        snapshotAt: num(s.snapshotAt), complete: s.complete === true, deep: s.deep === true, rules: s.rules === RULES ? RULES : 1, viewers,
         likers: Number.isSafeInteger(s.likers) && s.likers >= 0 ? s.likers : 0,
         gaps: Array.isArray(s.gaps) ? s.gaps.filter((g) => Number.isFinite(g?.from) && Number.isFinite(g?.to) && g.to > g.from).slice(-MAX_GAPS) : [],
         watch: { on: w.on === true, since: num(w.since), lastCheckAt: num(w.lastCheckAt), nextAt: num(w.nextAt),
@@ -73,7 +91,7 @@
     if (!s) {
       const takenAt = Number.isFinite(page?.takenAt) ? page.takenAt : takenFromPk(pk);
       s = state.stories[pk] = { pk, owner, takenAt, expiresAt: (takenAt ?? now) + DAY, total: null, firstAt: now, checks: 0,
-        rev: 0, snapshot: [], snapshotAt: null, complete: false, deep: false, fresh: 0, likers: 0, viewers: {}, gaps: [],
+        rev: 0, snapshot: [], snapshotAt: null, complete: false, deep: false, rules: RULES, likers: 0, viewers: {}, gaps: [],
         watch: { on: false, since: null, lastCheckAt: null, nextAt: null, stopped: null, stoppedAt: null, retryAt: null, skips: 0, skipped: null } };
     } else if (Number.isFinite(page?.takenAt) && s.takenAt !== page.takenAt) {
       s.takenAt = page.takenAt;
@@ -82,33 +100,22 @@
     return s;
   }
 
-  // Accounts of `prev` that must have watched again, given the top part `cur` of the current list.
-  // The first `prevFresh` accounts of `prev` were the top of the list when it was last read; the
-  // rest keep an older order and were all below them then. In a most-recent-first list:
-  // - an account now above someone who was above it before watched later (counted, even when the
-  //   order it overtook is an older one: that view was never counted);
-  // - "watched since the last reading" is certain for an account above one of those top accounts
-  //   that was above it then (or that it was not among), for a new viewer when `prev` was the whole
-  //   list, and for every account above one of those (it watched even later).
-  // Every account of `prev` that watched since the last reading is counted. `unordered`: accounts
-  // seen before outside the compared order (a former liker): their place proves nothing.
-  // Observed 2026-11-30: a reading of only the first page could not prove a repeat view without the
-  // top-part rule; 2026-12-02: an account staying above one that overtook was missed.
-  function detectRepeats(cur, prev, prevComplete, prevFresh = 0, unordered = null) {
+  // Accounts of `prev` that must have watched again, given the top part `cur` of the current list:
+  // those now above someone who was above them. In a most-recent-first list that is certain even when
+  // views reach the list late (Instagram orders them by when they were watched): the one overtaken
+  // has not lost its latest view, so the account above it has a newer one. Nothing else is: on
+  // 2026-12-04 new viewers appeared below accounts already listed, so "above a new viewer" or "above
+  // one that watched since" (2026-12-02 rules) counted views that never happened (11 at once on a
+  // story 3 minutes old). Accounts outside `prev` (new, former likers) prove nothing.
+  function detectRepeats(cur, prev) {
     const index = new Map(prev.map((pk, i) => [pk, i]));
     const out = [];
-    let minBelow = Infinity, minFreshBelow = Infinity, watchedBelow = false;
+    let minBelow = Infinity;
     for (let i = cur.length - 1; i >= 0; i--) {
-      const pk = cur[i];
-      const j = index.get(pk);
-      if (j === undefined && unordered?.has(pk)) continue;
-      const watched = watchedBelow || (j === undefined ? prevComplete || minFreshBelow < Infinity : j > minFreshBelow);
-      if (j !== undefined && (watched || j > minBelow)) out.push(pk);
-      if (watched) watchedBelow = true;
-      if (j !== undefined) {
-        if (j < minBelow) minBelow = j;
-        if (j < prevFresh && j < minFreshBelow) minFreshBelow = j;
-      }
+      const j = index.get(cur[i]);
+      if (j === undefined) continue;
+      if (j > minBelow) out.push(cur[i]);
+      if (j < minBelow) minBelow = j;
     }
     return out.reverse();
   }
@@ -121,10 +128,8 @@
 
   // A reading of the list: the site's own (you opened "Seen by") or a watch check.
   function startSession(story, origin, at) {
-    const base = story.snapshot.slice(), inBase = new Set(base);
-    return { origin, at, base, baseComplete: story.complete, baseDeep: story.complete || story.deep, baseAt: story.snapshotAt,
-      baseFresh: Math.min(story.fresh || 0, base.length), baseTotal: story.total,
-      unordered: new Set(Object.keys(story.viewers).filter((pk) => !inBase.has(pk))),
+    const base = story.snapshot.slice();
+    return { origin, at, base, baseDeep: story.complete || story.deep, baseAt: story.snapshotAt, baseTotal: story.total,
       baseRev: story.rev, list: [], seen: new Set(), likers: new Set(), pics: new Map(), next: null, pages: 0, gapNoted: false };
   }
 
@@ -139,18 +144,23 @@
   function applyPage(state, session, storyPk, page, now = Date.now()) {
     const story = ensureStory(state, storyPk, page.ownerPk, page, now);
     if (story.owner !== page.ownerPk) return [];
+    // Counts made with earlier rules are kept as they are (owner, 2026-12-04: resetting them lost
+    // data); only new readings use the current rules.
+    if (story.rules !== RULES) story.rules = RULES;
     if (!session.pages) story.checks++;
     session.pages++;
     for (const u of page.users || []) {
       if (!isPk(u?.pk) || !isName(u.username) || session.seen.has(u.pk)) continue;
       session.seen.add(u.pk);
       if (isPic(u.pic)) session.pics.set(u.pk, u.pic);
-      const liked = u.liked === true;
-      // Likers are listed first whatever their last view: only the others are compared.
-      if (liked) session.likers.add(u.pk); else session.list.push(u.pk);
-      const v = story.viewers[u.pk];
+      const liked = u.liked === true, reacted = u.reacted === true;
+      // Likers and those who reacted are listed first whatever their last view: only the others
+      // are compared.
+      if (liked || reacted) session.likers.add(u.pk); else session.list.push(u.pk);
+      let v = story.viewers[u.pk];
       if (v) { v.u = u.username; v.f = String(u.fullName || '').slice(0, 100); v.l = liked; if (v.views > 1 && isPic(u.pic)) v.p = u.pic; }
-      else story.viewers[u.pk] = { u: u.username, f: String(u.fullName || '').slice(0, 100), first: session.at, views: 1, gap: 0, last: null, base: -1, l: liked };
+      else v = story.viewers[u.pk] = { u: u.username, f: String(u.fullName || '').slice(0, 100), first: session.at, views: 1, gap: 0, last: null, base: -1, l: liked };
+      if (reacted) v.x = true;
     }
     story.likers = Math.max(session.likers.size, session.pages > 1 ? story.likers : 0);
     session.next = page.next || null;
@@ -159,7 +169,7 @@
     if (session.baseAt != null && session.base.length) {
       const acrossGap = session.at - session.baseAt > GAP_MS;
       if (acrossGap && !session.gapNoted) { addGap(story, session.baseAt, session.at); session.gapNoted = true; }
-      for (const pk of detectRepeats(session.list, session.base, session.baseComplete, session.baseFresh, session.unordered)) {
+      for (const pk of detectRepeats(session.list, session.base)) {
         const v = story.viewers[pk];
         // Two readings that started from the same snapshot see the same new view: count it once.
         if (!v || v.base >= session.baseRev) continue;
@@ -172,7 +182,6 @@
       }
     }
     story.snapshot = mergeSnapshot(session.list, story.snapshot).filter((pk) => !session.likers.has(pk));
-    story.fresh = session.list.length; // the top of the snapshot read at snapshotAt
     story.snapshotAt = Math.max(story.snapshotAt ?? 0, session.at);
     story.complete = !session.next || (story.total != null && story.snapshot.length + story.likers >= story.total);
     if (story.complete || session.pages >= FULL_PAGES) story.deep = true;
@@ -250,6 +259,6 @@
     return [...by.values()].filter((a) => a.repeated).sort((a, b) => b.repeated - a.repeated || b.views - a.views);
   }
 
-  root.IGTStoryViews = { GAP_MS, DAY, FULL_PAGES, TOP_PAGES, takenFromPk, emptyState, cleanState, ensureStory, detectRepeats, mergeSnapshot,
+  root.IGTStoryViews = { GAP_MS, DAY, FULL_PAGES, TOP_PAGES, SPEEDS, AUTO, paceFor, takenFromPk, emptyState, cleanState, ensureStory, detectRepeats, mergeSnapshot,
     startSession, applyPage, needMorePages, prune, repeatViewers, allStories };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

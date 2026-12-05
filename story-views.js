@@ -1,7 +1,8 @@
 // Story views: who watched your story more than once, and at least how many times.
 // Readings of the viewer list come from intercept.js: the site's own list when you open
-// "Seen by", and, for stories you chose to watch, a paced check every 10–15 minutes from an open
-// Instagram tab. Counts and the last reading are saved in the extension's own storage on this
+// "Seen by", and, for stories you chose to watch, a paced check every few minutes from an open
+// Instagram tab (Auto by default: every 1–2 minutes in a story's first 4 hours, slower later and at
+// night; or a fixed 2–4, 5–8 or 10–15 minutes chosen in the panel). Counts and the last reading are saved in the extension's own storage on this
 // computer, so a restart resumes from them; time without readings is recorded as a gap.
 (() => {
   'use strict';
@@ -10,7 +11,11 @@
 
   const KEY = 'storyViews', LEASE = 'storyViewsLease';
   const MIN = 60000;
-  const INTERVAL = [10 * MIN, 15 * MIN];
+  const speedOf = (s = state) => (Object.prototype.hasOwnProperty.call(SV.SPEEDS, s.speed) ? s.speed : 'auto');
+  // Wait before the next check of `story`, in ms (random within the pace).
+  const wait = (s, story, now = Date.now()) => { const [lo, hi] = SV.paceFor(speedOf(s), story.takenAt, now); return rand(lo * MIN, hi * MIN); };
+  const range = ([lo, hi]) => `${lo}–${hi} min`;
+  const SPEED_LABEL = { auto: 'Auto', fast: '2–4 min', normal: '5–8 min', careful: '10–15 min' };
   const fromPage = (e) => e.source === window && e.origin === location.origin;
   const me = () => /(?:^|;\s*)ds_user_id=(\d+)/.exec(document.cookie)?.[1] || '';
   const rand = (a, b) => Math.round(a + Math.random() * (b - a));
@@ -132,10 +137,11 @@
   };
 
   // Problems that skip one check (the next one comes at the usual time) instead of stopping:
-  // no answer from Instagram (offline, sleep, slow network), IG Tools' own hourly limit, or a short
-  // pause after an unrelated error. Three skipped checks in a row stop watching. A rate limit, a
-  // block, or an unexpected answer from Instagram stops it at once, without retrying.
-  const SKIP = new Set(['network', 'timeout', 'limit', 'cooldown']);
+  // no answer from Instagram (offline, sleep, slow network) or a short pause after an unrelated
+  // error. Three skipped checks in a row stop watching. IG Tools' own hourly limit only moves the
+  // check to when the limit allows it again. A rate limit, a block, or an unexpected answer from
+  // Instagram stops it at once, without retrying.
+  const SKIP = new Set(['network', 'timeout', 'cooldown']);
   const MAX_SKIPS = 3;
 
   // One watch check: the top of the list, a few more pages only while it still changes.
@@ -168,17 +174,22 @@
         const story = s.stories[pk];
         if (!story?.watch.on) return;
         if (result && !result.ok && result.reason === 'busy') { story.watch.nextAt = now + rand(MIN, 2 * MIN); return; }
+        if (result && !result.ok && result.reason === 'limit') {
+          story.watch.skipped = 'limit';
+          story.watch.nextAt = Math.max(now + wait(s, story, now), Number.isFinite(result.retryAt) ? result.retryAt + rand(5000, 60000) : 0);
+          return;
+        }
         if (result && !result.ok && SKIP.has(result.reason) && !result.serious && (story.watch.skips || 0) < MAX_SKIPS - 1) {
           story.watch.skips = (story.watch.skips || 0) + 1;
           story.watch.skipped = result.reason;
-          story.watch.nextAt = Math.max(now + rand(...INTERVAL), Number.isFinite(result.retryAt) ? result.retryAt + rand(MIN, 2 * MIN) : 0);
+          story.watch.nextAt = Math.max(now + wait(s, story, now), Number.isFinite(result.retryAt) ? result.retryAt + rand(MIN, 2 * MIN) : 0);
           return;
         }
         if (result && !result.ok) { stopWatch(s, pk, result.serious ? 'rate-limit' : result.reason || 'error', result.retryAt); return; }
         story.watch.lastCheckAt = now;
         story.watch.skips = 0;
         story.watch.skipped = null;
-        story.watch.nextAt = now + rand(...INTERVAL);
+        story.watch.nextAt = now + wait(s, story, now);
       });
       if (result && !result.ok && result.reason !== 'busy' && !state.stories[pk]?.watch.on) {
         toast(`Story watching stopped. ${REASONS[result.reason] || 'Unknown error.'} It does not retry by itself.`, 9000);
@@ -237,7 +248,21 @@
       if (story.owner !== me() || now > story.expiresAt) return;
       const fresh = story.snapshotAt != null && now - story.snapshotAt < 5 * MIN;
       story.watch = { on: true, since: now, lastCheckAt: story.watch.lastCheckAt,
-        nextAt: fresh ? story.snapshotAt + rand(...INTERVAL) : now + rand(5000, 15000), stopped: null, stoppedAt: null, retryAt: null };
+        nextAt: fresh ? Math.max(now + 5000, story.snapshotAt + wait(s, story, now)) : now + rand(5000, 15000), stopped: null, stoppedAt: null, retryAt: null };
+    }).then(() => setTimeout(tick, 1000));
+  }
+  // How often watched stories are checked; checks already planned move to the new pace.
+  function setSpeed(e, speed) {
+    if (!e?.isTrusted || !Object.prototype.hasOwnProperty.call(SV.SPEEDS, speed)) return;
+    mutate((s) => {
+      if (s.speed === speed) return;
+      s.speed = speed;
+      const now = Date.now();
+      for (const story of Object.values(s.stories)) {
+        if (!story.watch.on || story.owner !== me()) continue;
+        const from = story.snapshotAt ?? now;
+        story.watch.nextAt = Math.max(now + rand(5000, 20000), from + wait(s, story, now));
+      }
     }).then(() => setTimeout(tick, 1000));
   }
   function stopWatchClick(pk) { mutate((s) => stopWatch(s, pk, 'user')); }
@@ -352,6 +377,7 @@
       }
       for (const s of stories) parts.push(storyCard(s));
       if (stories.length) {
+        parts.push(speedPicker());
         parts.push(h('p', { class: 'ighd-sv-foot', text: 'Checks are automatic requests to Instagram, which may limit them: IG Tools then stops '
           + 'watching by itself. Saved only on this computer for 7 days.' }));
         actions.push(h('button', { type: 'button', text: 'All stories', on: () => { ui.view = 'all'; render(); } }),
@@ -379,10 +405,10 @@
       h('strong', { class: 'ighd-sv-howto-title', text: 'See who watches your story more than once' }),
       h('ol', {},
         step(1, 'Open your story and tap "Seen by"', ' ("Visto por", bottom left). IG Tools notes who watched. Close the list once it has loaded.'),
-        step(2, 'Press Watch here', '. Every 10–15 minutes IG Tools checks that list again by itself, while an Instagram tab is open (it can be in the background) and the computer is on.'),
+        step(2, 'Press Watch here', '. Every few minutes (Auto: every 1–2 minutes while the story is new, see "Check every") IG Tools checks that list again by itself, while an Instagram tab is open (it can be in the background) and the computer is on.'),
         step(3, 'See who came back', '. Instagram moves people who watch again to the top of the list. IG Tools notices it and shows them here, and a ×2 label in "Seen by".')),
       h('p', { class: 'ighd-nf-meta', text: 'Counts are minimums ("at least"): two views between checks look like one, and people who liked '
-        + 'the story are always listed first, so their repeat views cannot be seen. Views while the computer was off count once and say "could be more".' }));
+        + 'the story or reacted to it are always listed first, so their repeat views cannot be seen. Views while the computer was off count once and say "could be more".' }));
   }
 
   const SKIPPED = { network: 'no answer from Instagram', timeout: 'no answer from Instagram',
@@ -416,7 +442,30 @@
   function watchButton(s) {
     if (expired(s)) return null;
     return s.watch.on ? h('button', { type: 'button', class: 'ighd-sv-btn', text: 'Stop', title: 'Stop the automatic checks', on: () => stopWatchClick(s.pk) })
-      : state.query ? h('button', { type: 'button', class: 'ighd-sv-btn-primary', text: 'Watch', title: 'Check the viewer list every 10–15 minutes', on: (e) => startWatch(e, s.pk) }) : null;
+      : state.query ? h('button', { type: 'button', class: 'ighd-sv-btn-primary', text: 'Watch', title: `Check the viewer list every ${range(SV.paceFor(speedOf(), s.takenAt, Date.now()))}`, on: (e) => startWatch(e, s.pk) }) : null;
+  }
+
+  // "Check every": shorter waits catch more repeat views (two views between checks count once),
+  // at the cost of more requests to Instagram.
+  function speedPicker() {
+    const cur = speedOf();
+    const list = watched();
+    const now = Date.now();
+    const perHour = ([lo, hi]) => Math.round(60 / ((lo + hi) / 2));
+    let head;
+    if (cur !== 'auto') head = `about ${perHour(SV.SPEEDS[cur])} checks an hour${list.length > 1 ? ' per story' : ''}`;
+    else if (list.length) head = `now every ${range(SV.paceFor('auto', list[0].takenAt, now))}${list.length > 1 ? ' (newest story)' : ''}`;
+    else head = 'faster while a story is new';
+    const A = SV.AUTO;
+    return h('div', { class: 'ighd-sv-speed' },
+      h('div', { class: 'ighd-sv-speed-head' }, h('strong', { text: 'Check every' }), h('span', { text: head })),
+      h('div', { class: 'ighd-sv-seg', role: 'group', 'aria-label': 'Check every' },
+        ...Object.keys(SV.SPEEDS).map((k) => h('button', { type: 'button', class: k === cur ? 'on' : '', 'aria-pressed': String(k === cur),
+          text: SPEED_LABEL[k], on: (e) => setSpeed(e, k) }))),
+      h('p', { class: 'ighd-nf-meta', text: cur === 'auto'
+        ? `Auto: every ${range(A.first)} in a story's first ${A.firstHours} hours, when most people watch it for the first time; `
+          + `then ${range(A.middle)}, ${range(A.late)} after ${A.middleHours} hours, and ${range(A.night)} from ${A.nightFrom} to ${A.nightTo} a.m.`
+        : 'Shorter waits catch more repeat views (two views between checks count as one) but send more requests to Instagram.' }));
   }
 
   function stats(s, repeats) {
@@ -494,7 +543,7 @@
       'Several views between two checks look like one.',
       'Someone already at the top who watches again does not move, so it shows only once someone else watches in between.'
     ];
-    if (s.likers) notes.push(`${fmt(s.likers)} ${s.likers === 1 ? 'person' : 'people'} liked this story. Instagram always lists them first, so their repeat views cannot be counted.`);
+    if (s.likers) notes.push(`${fmt(s.likers)} ${s.likers === 1 ? 'person' : 'people'} liked or reacted to this story (emoji or reply). Instagram always lists them first, so their repeat views cannot be counted.`);
     if (s.gaps.length) {
       notes.push('Times without readings (computer off, Brave closed or not watching): '
         + s.gaps.slice(-4).map((g) => `${when(g.from)} – ${time(g.to)}`).join(', ')
@@ -576,5 +625,5 @@
 
   load();
   sync();
-  if (globalThis.__igtStoryViewsTest === true) globalThis.__igtStoryViewsTest = { get state() { return state; }, onSitePage, runCheck, tick, startWatch, render, sync, updateBadges, panel, btn, ui };
+  if (globalThis.__igtStoryViewsTest === true) globalThis.__igtStoryViewsTest = { get state() { return state; }, onSitePage, runCheck, tick, startWatch, setSpeed, render, sync, updateBadges, panel, btn, ui };
 })();

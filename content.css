@@ -392,6 +392,17 @@
 #ighd-sv :is(.ighd-sv-remove, .ighd-nf-actions .ighd-sv-remove) { margin-left: auto; border-color: transparent; background: none; color: #e57373; }
 #ighd-sv .ighd-sv-remove:hover { background: #2a1d1d; }
 #ighd-sv :is(.ighd-sv-remove.armed, .ighd-nf-actions .ighd-sv-remove.armed) { background: #642f2f; color: #fff; }
+#ighd-sv .ighd-sv-speed { margin: 12px 0 4px; padding: 12px 14px; border-radius: 12px; background: #1c1c1c; }
+#ighd-sv .ighd-sv-speed-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; font-size: 13px; }
+#ighd-sv .ighd-sv-speed-head span { color: #a8a8a8; font-size: 12px; }
+#ighd-sv .ighd-sv-seg { display: flex; padding: 3px; border: 1px solid #333; border-radius: 9px; background: #121212; }
+#ighd-sv .ighd-sv-seg button {
+  flex: 1; padding: 7px 4px; border: 0; border-radius: 6px; background: none; color: #c8c8c8;
+  font: 600 12px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; cursor: pointer;
+}
+#ighd-sv .ighd-sv-seg button:hover { color: #f5f5f5; }
+#ighd-sv .ighd-sv-seg button.on { background: #f5f5f5; color: #121212; }
+#ighd-sv .ighd-sv-speed .ighd-nf-meta { margin: 8px 0 0; }
 #ighd-sv .ighd-sv-foot { margin: 12px 2px 2px; color: #8a8a8a; font-size: 12px; }
 #ighd-sv .ighd-nf-actions .ighd-sv-quiet { margin-right: auto; background: none; color: #a8a8a8; }
 #ighd-sv .ighd-nf-actions .ighd-sv-quiet.ighd-nf-danger { background: #642f2f; color: #fff; }

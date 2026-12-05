@@ -42,11 +42,13 @@
 - **Story views.** When you open "Seen by" on one of your own stories, the extension reads the viewer
   list the website loaded (no extra request) and compares it with its previous reading to count who
   watched again. Only if you press **Watch** on a story, the extension re-requests the top of that
-  same list from instagram.com every 10–15 minutes while an Instagram tab is open, until the story
-  expires: usually one request per check (the whole list once first), at most 40 an hour, one at a
+  same list from instagram.com every few minutes (Auto by default: every 1–2 minutes in the story's first 4 hours, then 3–15
+  minutes; or a fixed 2–4, 5–8 or 10–15 if chosen) while an
+  Instagram tab is open, until the story expires: usually one or two requests per check (the whole
+  list once first), at most 150 an hour for all stories together, one at a
   time, with no retry after a rate limit, block or error (a check that gets no answer at all is
   skipped until the next usual time; three in a row stop watching). Like the website's request, it carries your
-  page's session token, which is used in memory only and never stored or sent anywhere else. The viewers' account ids, usernames and names, whether they liked the story, their repeat-view counts, the profile photo address of repeat viewers
+  page's session token, which is used in memory only and never stored or sent anywhere else. The viewers' account ids, usernames and names, whether they liked or reacted to the story (not the emoji or reply text), their repeat-view counts, the profile photo address of repeat viewers
   and the last reading of each story are saved in the extension's own local storage on your computer
   for 7 days (at most 30 stories), so counting can continue after a restart. Instagram's pages cannot
   read this storage and it is never sent anywhere. **Remove** deletes one story's data; **Clear data** in the panel or uninstalling deletes

@@ -45,8 +45,8 @@ private accounts, bypass access restrictions, or make unavailable media download
 
 Story views compare readings of the viewer list of the user's own stories to show who watched more
 than once (always as a minimum). Opening Seen by adds no request. Only for a story the user chooses to
-Watch, the extension re-reads the top of that list every 10–15 minutes while an Instagram tab is
-open, at most 40 requests an hour, until the story expires, and stops at the first limit or error
+Watch, the extension re-reads the top of that list every few minutes (by default every 1–2 minutes in
+the story's first 4 hours, then 3–15 minutes) while an Instagram tab is open, at most 150 requests an hour, until the story expires, and stops at the first limit or error
 from Instagram (a check with no answer at all is skipped; three in a row stop it).
 
 Selected unfollows are a separate, confirmed action on completed scan results. Review the exact

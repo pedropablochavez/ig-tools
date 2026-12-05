@@ -817,7 +817,9 @@
   // watch, content asks for the first page(s) of that same request again, paced and one at a time,
   // through the shared queue / cooldown. Session tokens are used in memory only, never sent out.
   const SV_PATH = /^\/api\/v1\/media\/(\d{5,32})(?:_\d{1,32})?\/list_reel_media_viewer\/?$/;
-  const SV_HOURLY_LIMIT = 40;
+  // Own viewer-list requests per hour, all watched stories together (two new stories checked every
+  // 1–2 minutes, a page or two each, fit; more only wait until the hour allows them).
+  const SV_HOURLY_LIMIT = 150;
   const svLog = [];
   const svRequests = []; // times of own viewer-list requests in the last hour
   const svFirstPage = new Map(); // story pk → time of the last own first-page request
@@ -859,18 +861,24 @@
 
   // One page of the viewer list, in the site's order: viewers who liked the story first, then the
   // rest by most recent view (owner, 2026-11-30). `viewers` (same order) carries has_liked.
+  // Viewers who reacted with an emoji are listed up there too, whatever their last view (observed
+  // 2026-12-03: one stayed above newer viewers at every check). A reply is treated the same way to
+  // be safe. Only whether they did is kept, never the emoji or the reply.
+  const filled = (v) => (typeof v === 'string' ? v.length > 0 : Array.isArray(v) ? v.length > 0 : !!v && typeof v === 'object');
   function storyViewerPage(data) {
     if (!data || typeof data !== 'object' || !Array.isArray(data.users)) return null;
-    const users = [], seen = new Set(), liked = new Set();
+    const users = [], seen = new Set(), liked = new Set(), reacted = new Set();
     for (const v of Array.isArray(data.viewers) ? data.viewers.slice(0, 500) : []) {
       const pk = v?.user?.pk ?? v?.user?.id;
-      if (v?.has_liked === true && pk != null) liked.add(String(pk));
+      if (pk == null) continue;
+      if (v.has_liked === true) liked.add(String(pk));
+      if (filled(v.emoji_reaction) || filled(v.emoji_reactions) || filled(v.reply_text)) reacted.add(String(pk));
     }
     for (const raw of data.users.slice(0, 500)) {
       const u = scanUser(raw && typeof raw.user === 'object' && typeof raw.username !== 'string' ? raw.user : raw);
       if (!u || seen.has(u.pk)) continue;
       seen.add(u.pk);
-      users.push({ pk: u.pk, username: u.username, fullName: u.fullName, pic: u.pic, liked: liked.has(u.pk) });
+      users.push({ pk: u.pk, username: u.username, fullName: u.fullName, pic: u.pic, liked: liked.has(u.pk), reacted: reacted.has(u.pk) });
     }
     const num = (...vs) => vs.find((v) => Number.isSafeInteger(v) && v >= 0) ?? null;
     const next = typeof data.next_max_id === 'string' || typeof data.next_max_id === 'number' ? String(data.next_max_id) : '';
@@ -981,9 +989,9 @@
     if (maxId === undefined || !d.query || typeof d.query !== 'object') return reply({ ok: false, reason: 'invalid' });
     if (svBusy || scan || unfollow) return reply({ ok: false, reason: 'busy' });
     if (now < retryAfterUntil) return reply({ ok: false, reason: 'cooldown', retryAt: retryAfterUntil, serious: now < seriousUntil });
-    if (svRequests.length >= SV_HOURLY_LIMIT) return reply({ ok: false, reason: 'limit' });
-    // A first page per story at most every 4 minutes, whatever content.js asks.
-    if (!maxId && now - (svFirstPage.get(d.storyPk) || 0) < 240000) return reply({ ok: false, reason: 'busy' });
+    if (svRequests.length >= SV_HOURLY_LIMIT) return reply({ ok: false, reason: 'limit', retryAt: svRequests[0] + 3600000 });
+    // A first page per story at most every 50 seconds, whatever content.js asks.
+    if (!maxId && now - (svFirstPage.get(d.storyPk) || 0) < 50000) return reply({ ok: false, reason: 'busy' });
     svBusy = true;
     serial(() => fetchStoryViewers(d.storyPk, svQuery(d.query), maxId))
       .catch((e) => ({ ok: false, reason: 'error', detail: String(e?.message || '') }))

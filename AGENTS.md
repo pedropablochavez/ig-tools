@@ -180,21 +180,28 @@ details: STORY_REVIEWS_DESIGN.md. The list shows each viewer once: **likers firs
 most recent view (owner's correction during testing). The site loads it with XHR
 `POST /api/v1/media/<pk>/list_reel_media_viewer/` (cursor `max_id` in the form body, with `fb_dtsg`);
 no per-view time exists. `intercept.js` reads those answers passively (`ighd-sv-page`, `liked` from
-`viewers[].has_liked`) and, for stories the owner pressed **Watch** on, handles `ighd-sv-check` by
+`viewers[].has_liked`, `reacted` from `emoji_reaction(s)` / `reply_text`; reactors are listed with
+the likers, so both are kept out of the comparison — 2026-12-03, a reactor showed ×31) and, for stories the owner pressed **Watch** on, handles `ighd-sv-check` by
 sending the same POST (token from the site's request / page, memory only; stored parameters never
 include cursor or tokens). Shared `serial` / `retryAfterUntil`, 1.5–3 s between pages, first page
-per story ≥ 4 min apart, ≤ 40 per hour, no retry. Owner-approved active exception like the scan.
-`story-views-core.js` (pure, tested) compares non-likers only: an account counts again if it now sits
-above someone who was above it, or above an account known to have watched since (new viewer after a
-complete reading, an account outside the last-read top part now above one inside it, or one that
-overtook inside that top part) — and so does every account above those (fixed 2026-12-02 after the
-owner asked to detect everything provable). Counts are minimums. `tests/story-views-sim.js` checks
-against a simulated list that nothing provable is missed and nothing over-counted; keep it passing.
+per story ≥ 50 s apart, ≤ 150 per hour (all stories), no retry. Owner-approved active exception like the scan.
+`story-views-core.js` (pure, tested) compares non-likers only: an account counts again only if it now
+sits above someone who was above it (`RULES = 2`, 2026-12-04). The 2026-12-02 rules (above a new
+viewer / above one that watched since, and everything above those) were removed: the owner saw 11 of
+14 early viewers ×2 at once, and a recording showed new viewers listed below older ones (views reach
+the list late, ordered by watch time). Old-rule counts are kept: never
+reset stored counts (a reset lost the owner's data on 2026-12-04). Counts are minimums. `tests/story-views-sim.js` checks
+against a simulated list (also with late views) that nothing is over-counted and nothing provable is
+missed (late modes: ~1% counted later or not at all); keep it passing.
 Owner (2026-12-02): "no falle las veces que SÍ puede detectar"; they know the two blind spots.
-Network / timeout / own hourly limit / short non-429 pause skip one check (three in a row stop);
+Network / timeout / short non-429 pause skip one check (three in a row stop); the own hourly limit
+only postpones the check (`retryAt`), not counted;
 429, block, unexpected answer or a 429 / block pause (`serious`) stop at once, no retry.
 `story-views.js` keeps `storyViews` in `chrome.storage.local` (7 days, 30 stories), checks
-every 10–15 min in one tab (storage lease), reads the whole list once (≤ 20 pages) then the top (≤ 6, whole after a gap), resumes after
+in one tab (storage lease) at the "Check every" pace (`speed`, owner request 2026-12-03): `auto`
+(default; `paceFor` in the core: 1–2 min in a story's first 4 h, the owner's choice, then 3–5, 5–8
+after 8 h, 10–15 from 1 to 8 a.m. local) or fixed `fast` 2–4 / `normal` 5–8 / `careful` 10–15 min;
+changing it reschedules planned checks; reads the whole list once (≤ 20 pages) then the top (≤ 6, whole after a gap), resumes after
 reload / restart, and labels repeat views found across readings > 35 min apart "could be more"
 (owner request after a shutdown: say "at least", never exact).
 Each story has a two-click Remove; repeat viewers' profile photo address is saved (`p`).
@@ -207,7 +214,7 @@ from this folder; Claude in Chrome cannot open `brave://extensions`. Owner wants
 itself: `background.js` reloads the extension on `{source: 'ighd-dev-reload', token}` posted in an
 Instagram tab (forwarded by content.js) only if the token equals the git-ignored `dev-reload.token`
 in this folder (not in git or the ZIP, so published copies ignore it). Rotate the token after use.
-`igtStoryViewsStatus()` logs readings / checks. 15 tests in `tests/story-views.test.js`; 146 total.
+`igtStoryViewsStatus()` logs readings / checks. 19 tests in `tests/story-views.test.js`; 150 total.
 
 ## Chat themes (v2.5.0, safety pause and composer in v2.5.1)
 

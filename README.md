@@ -55,8 +55,8 @@ A small, unofficial browser extension for Chromium-based browsers (Brave, Chrome
   saved in the extension's own storage on your computer, which instagram.com cannot read.
 - **Story views** (your own stories): shows who watched one of your stories more than once and **at
   least** how many times, with "×n" labels in the Seen by list. Opening Seen by adds no request; for a
-  story you choose to **Watch**, it re-reads the viewer list every 10–15 minutes while an Instagram
-  tab is open. See [Story views in detail](#story-views-in-detail).
+  story you choose to **Watch**, it re-reads the viewer list every few minutes (Auto: every 1–2 minutes while the story is new) while
+  an Instagram tab is open. See [Story views in detail](#story-views-in-detail).
 - **Chat themes** in direct messages: the conversation's theme from the mobile app (background image,
   bubble and text colors, light / dark variant) is shown on the website, which otherwise leaves it out
   for some accounts. Chats without a theme are unchanged. If Instagram ever rejects the
@@ -152,10 +152,10 @@ larger size.
 ## Story views in detail
 
 Instagram does not say how many times someone watched your story. It only shows each viewer once, in
-an order: **people who liked the story first**, then everyone else with **whoever watched most
+an order: **people who liked or reacted to the story first**, then everyone else with **whoever watched most
 recently on top**. When someone watches again, they jump back to the top of that second part. IG Tools
-reads the list now and then and compares each reading with the previous one: whoever moved up must
-have watched again.
+reads the list now and then and compares each reading with the previous one: whoever passed someone
+who was above them must have watched again.
 
 **Using it**
 
@@ -163,25 +163,35 @@ have watched again.
    (IG Tools reads the list the website loads). Close the list afterwards: Instagram's own list can
    keep requesting empty pages while it stays open.
 2. Click **Story views** (bottom right, on your profile or your story) and press **Watch** on the
-   story. From then on, one Instagram tab re-reads the list every 10–15 minutes, even in the
-   background, until the story expires. **Stop** ends it at any time.
+   story. From then on, one Instagram tab re-reads the list by itself, even in the background,
+   until the story expires. **Stop** ends it at any time. **Check every** (below the stories) sets
+   how often:
+   - **Auto** (default): every 1–2 minutes in the story's first 4 hours, when most people watch it
+     for the first time; then every 3–5 minutes, every 5–8 after 8 hours, and every 10–15 from 1 to
+     8 a.m. (this computer's clock; a story's first 4 hours always get 1–2 minutes).
+   - **2–4 min**, **5–8 min** or **10–15 min**: a fixed wait all day.
 3. **Details** lists who watched more than once, with their profile photo ("At least 3 views");
    **Export CSV** saves the data. **Remove** (click twice) stops watching a story and deletes its data.
    In the Seen by list, those accounts get a "×3" label.
 
 **When a repeat view is certain.** Example: the last reading was Ana, Ben, Carla (non-likers, most
 recent first) and the next one is Carla, Ana, Ben. Carla was below Ana and Ben and is now above
-them, so she watched again. If the next reading is Ana, Carla, Ben, then Carla watched again (she
-passed Ben) and so did Ana: she is still above Carla, so her view is even more recent. A new viewer
-works the same way: anyone above them watched after them. IG Tools counts every repeat view that
-the two readings prove and nothing they do not prove.
+them, so she watched again. If the next reading is Ana, Carla, Ben, Carla passed Ben: she watched
+again. Ana staying on top proves nothing. Instagram sometimes adds a view to the list late, placed by
+when it was watched, so a new viewer can appear below people who did not watch again (seen on
+2026-12-04): being above a new viewer, or above someone who just watched again, is not counted. IG
+Tools counts only someone passing someone who was above them, which no delay can fake.
 
 **Why the counts are minimums**
 
-- Several views between two readings look like one, so they count once.
+- Several views between two readings look like one, so they count once. Shorter waits (Check every)
+  make this rarer.
 - Someone already at the top who watches again does not move: it only shows once someone else
-  watches in between.
-- People who liked the story are always listed first, so their repeat views cannot be seen.
+  watches in between and they pass that person.
+- A view Instagram adds to the list late, below the part a check reads, is counted at a later check
+  or, rarely, not at all.
+- People who liked the story or reacted to it with an emoji are always listed first, so their repeat
+  views cannot be seen. Replies are treated the same way, to be safe.
 
 **Computer off.** Nothing runs while the computer is off, asleep or Brave is closed (the extension
 lives in the browser). Watching resumes 20–60 seconds after Instagram is open again. That first
@@ -190,13 +200,16 @@ be more". To keep counting, leave the computer on (sleep off) with an Instagram 
 
 **Requests and limits.** Watching sends the same request the website sends when you open Seen by,
 with the page's session token (in memory only): usually one or two requests per check, the whole
-list once (up to 20 pages), at most 40 an hour, one at a time with the extension's other requests.
+list once (up to 20 pages), one at a time with the extension's other requests. Per story that is
+about 40 checks and 60–80 requests an hour at 1–2 minutes (Auto, first 4 hours), 20 checks and
+30–40 requests at 2–4 minutes; IG Tools never sends more than 150 an hour for all stories together
+(a check that would pass that waits until it fits).
 A rate limit (HTTP 429), a block or verification notice, or an unexpected answer from Instagram stops
 watching with no automatic retry. A check that gets no answer at all (offline, computer asleep) is
 skipped until the next usual time; three in a row stop watching. Instagram may limit accounts for
 automated activity.
 
-**Data.** Viewer ids, usernames, names, whether they liked the story, the counts, the profile photo
+**Data.** Viewer ids, usernames, names, whether they liked or reacted to the story (never the emoji or reply), the counts, the profile photo
 address of people who watched more than once (refreshed at each reading; Instagram's photo addresses
 expire after some days, then an empty circle shows) and the last reading are saved in the extension's
 own storage on your computer for 7 days (30 stories at most), never uploaded. **Remove** deletes one
